@@ -47,7 +47,7 @@ agent/
 - [x] Тест изоляции: два параллельных `/chat` разных пользователей не путают `run_token`
 - [x] Тесты на отказы backend (`policy_denied`, `invalid_args`) — агент корректно объясняет пользователю
 - [x] `search_knowledge` (вместо search_checklist; пока на синтетических документах), по тестовому чек-листу с ACL-фильтром (role + visibility + team_id/owner_id, `specs/backend-agent-decisions.md` §4)
-- [ ] SDD-спецификации поведения агента и каждого инструмента в `specs/`
+- [x] SDD-спецификации поведения агента в `specs/agent/` (цикл, действия, RAG, доступ); спеки сценариев и инструментов — когда будут сценарии
 - [x] Контракт agent ↔ backend (`specs/agent-backend-contract.md`)
 - [x] OpenAPI-схема `specs/agent-api.yaml` (зафиксирована backend-разработчиком)
 - [x] Обработка сбоев LLM + тесты на них
