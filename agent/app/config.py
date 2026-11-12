@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     agent_service_token: SecretStr = SecretStr("")
 
     llm_provider: str = "fake"
+    llm_base_url: str = ""
     llm_model: str = ""
     llm_api_key: SecretStr = SecretStr("")
     llm_timeout_s: float = 30.0
