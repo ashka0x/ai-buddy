@@ -46,16 +46,16 @@ agent/
 - [x] Вертикальный срез (каркас, FakeLLM + мок MCP): `POST /chat` → цикл → `prepare_action` через мок MCP → черновик → подтверждение → результат → ответ со статусом
 - [x] Тест изоляции: два параллельных `/chat` разных пользователей не путают `run_token`
 - [x] Тесты на отказы backend (`policy_denied`, `invalid_args`) — агент корректно объясняет пользователю
-- [ ] `search_checklist` по тестовому чек-листу с фильтром по `rag_scope`
+- [ ] `search_checklist` по тестовому чек-листу с ACL-фильтром (role + visibility + team_id/owner_id, `specs/backend-agent-decisions.md` §4)
 - [ ] SDD-спецификации поведения агента и каждого инструмента в `specs/`
 - [x] Контракт agent ↔ backend (`specs/agent-backend-contract.md`)
-- [ ] OpenAPI-схема `specs/agent-api.yaml`
+- [x] OpenAPI-схема `specs/agent-api.yaml` (зафиксирована backend-разработчиком)
 - [x] Обработка сбоев LLM + тесты на них
 
 ## Решаем мы (backend опирается на нас)
-- [ ] Ограничения RAG — поле `execution_context.rag_scope` (например, список доступных разделов чек-листа). Предложение.
-- [ ] После подтверждения: Go сразу исполняет действие и вызывает агента с результатом, агент только формирует текст. Предложение — меньше вызовов LLM и точек отказа.
-- [ ] Адрес MCP-сервера — из `BACKEND_MCP_URL` в `.env`, не в запросе. Предложение.
+- [x] Ограничения RAG — по `user` (role, team_id, id), поле `rag_scope` не используется: решение backend, §4.
+- [x] После подтверждения: Python вызывает `execute_action(action_id)` через MCP, Go исполняет и сохраняет результат (решение backend, §5).
+- [x] Адрес MCP-сервера — из `BACKEND_MCP_URL` в `.env`, не в запросе.
 
 ## Нерешённое (влияет на этот модуль)
 - ~~Язык~~ → Python (FastAPI); backend на Go, связь по HTTP + MCP

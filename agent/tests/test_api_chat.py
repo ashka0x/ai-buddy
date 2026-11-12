@@ -7,8 +7,12 @@ def test_health(make_client):
     assert make_client().get("/health").json() == {"status": "ok"}
 
 
-def test_invalid_body_is_422(make_client):
-    assert make_client().post("/chat", json={"message": "x"}).status_code == 422
+def test_invalid_body_is_422_error_response(make_client):
+    resp = make_client().post("/chat", json={"request_id": "r-9", "message": "x"})
+    assert resp.status_code == 422
+    body = resp.json()
+    assert body["request_id"] == "r-9"
+    assert body["error"]["code"] == "invalid_request" and body["error"]["retryable"] is False
 
 
 def test_full_slice_prepare_action_through_mock_mcp(make_client, backend):
@@ -25,23 +29,24 @@ def test_full_slice_prepare_action_through_mock_mcp(make_client, backend):
 def test_policy_denied_flow(make_client):
     llm = lambda: FakeLLM(
         [
-            FakeLLM.tool("prepare_action", {"tool": "forbidden_tool", "args": {}}),
+            FakeLLM.tool("prepare_action", {"kind": "forbidden_kind", "args": {}}),
             FakeLLM.text("Нет прав"),
         ]
     )
     body = make_client({get_llm: llm}).post("/chat", json=chat_body()).json()
-    assert body["actions"][0]["status"] == "denied" and body["reply"] == "Нет прав"
+    # Go не вернул action_id -> карточки нет, причину объясняет текст.
+    assert body["actions"] == [] and body["reply"] == "Нет прав"
 
 
 def test_invalid_args_flow(make_client):
     llm = lambda: FakeLLM(
         [
-            FakeLLM.tool("prepare_action", {"tool": "create_leave", "args": {}}),
+            FakeLLM.tool("prepare_action", {"kind": "create_leave", "args": {}}),
             FakeLLM.text("Нужна дата"),
         ]
     )
     body = make_client({get_llm: llm}).post("/chat", json=chat_body()).json()
-    assert body["actions"][0]["status"] == "failed" and body["reply"] == "Нужна дата"
+    assert body["actions"] == [] and body["reply"] == "Нужна дата"
 
 
 def test_confirmed_action_executes(make_client, backend):
@@ -58,9 +63,9 @@ def test_confirmed_action_executes(make_client, backend):
     )
 
 
-def test_bad_token_gives_controlled_mcp_error(make_client):
+def test_bad_token_gives_controlled_tool_error(make_client):
     body = make_client().post("/chat", json=chat_body(token="wrong")).json()
-    assert body["error"]["code"] == "mcp_error" and body["error"]["retryable"]
+    assert body["error"]["code"] == "tool_error" and not body["error"]["retryable"]
 
 
 def test_unreachable_backend_gives_controlled_error(make_client):
@@ -69,4 +74,85 @@ def test_unreachable_backend_gives_controlled_error(make_client):
         .post("/chat", json=chat_body())
         .json()
     )
-    assert body["error"]["code"] == "mcp_error"
+    assert body["error"]["code"] == "tool_error"
+
+
+def test_422_never_echoes_run_token(make_client):
+    body = chat_body(token="SUPER-SECRET-RUN-TOKEN")
+    body["version"] = "2"
+    resp = make_client().post("/chat", json=body)
+    assert resp.status_code == 422 and "SUPER-SECRET-RUN-TOKEN" not in resp.text
+
+
+def test_invalid_json_is_400(make_client):
+    resp = make_client().post(
+        "/chat", content=b"{not json", headers={"Content-Type": "application/json"}
+    )
+    assert resp.status_code == 400
+    assert resp.json() == {
+        "request_id": None,
+        "error": {"code": "invalid_json", "message": "Некорректный JSON.", "retryable": False},
+    }
+
+
+def test_empty_llm_reply_gets_fallback_text(make_client):
+    llm = lambda: FakeLLM([FakeLLM.text("   ")])
+    body = make_client({get_llm: llm}).post("/chat", json=chat_body()).json()
+    assert body["reply"].strip() and body["error"] is None
+
+
+def test_unhandled_error_is_500_without_details(make_client):
+    def boom():
+        raise RuntimeError("secret internals")
+
+    resp = make_client({get_llm: boom}).post("/chat", json=chat_body())
+    assert resp.status_code == 500
+    assert resp.json()["error"]["code"] == "internal_error"
+    assert "secret internals" not in resp.text
+
+
+# --- служебная авторизация Go -> Agent ---
+
+
+def test_chat_without_service_token_is_401(make_client):
+    resp = make_client().post("/chat", json=chat_body(), headers={"Authorization": ""})
+    assert resp.status_code == 401
+    assert resp.headers["www-authenticate"] == "Bearer"
+    assert resp.json()["error"]["code"] == "unauthorized"
+
+
+def test_chat_with_wrong_service_token_is_401(make_client):
+    resp = make_client().post("/chat", json=chat_body(), headers={"Authorization": "Bearer nope"})
+    assert resp.status_code == 401
+
+
+def test_run_token_is_not_accepted_as_service_token(make_client):
+    resp = make_client().post(
+        "/chat", json=chat_body(), headers={"Authorization": f"Bearer {TOKEN_A}"}
+    )
+    assert resp.status_code == 401
+
+
+def test_auth_checked_before_validation(make_client):
+    resp = make_client().post("/chat", json={}, headers={"Authorization": "Bearer nope"})
+    assert resp.status_code == 401
+
+
+def test_unconfigured_service_token_fails_closed(make_client):
+    client = make_client(agent_service_token="")
+    resp = client.post("/chat", json=chat_body())
+    assert resp.status_code == 503
+    assert resp.json()["error"] == {
+        "code": "agent_unavailable",
+        "message": "Агент не настроен.",
+        "retryable": True,
+    }
+
+
+def test_oversized_body_is_413(make_client):
+    resp = make_client().post("/chat", content=b"x" * ((1 << 20) + 1))
+    assert resp.status_code == 413 and resp.json()["error"]["code"] == "payload_too_large"
+
+
+def test_health_needs_no_auth(make_client):
+    assert make_client().get("/health", headers={"Authorization": ""}).status_code == 200

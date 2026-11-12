@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-ActionStatus = Literal["needs_confirmation", "done", "denied", "failed"]
+ActionStatus = Literal["needs_confirmation", "running", "done", "denied", "failed", "unknown"]
 
 
 class User(BaseModel):
@@ -22,7 +22,6 @@ class ExecutionContext(BaseModel):
     """Служебные поля: не попадают ни в промпт, ни в историю, ни в логи."""
 
     run_token: SecretStr
-    rag_scope: list[str] | None = None
 
 
 class ChatRequest(BaseModel):
@@ -53,9 +52,16 @@ class Source(BaseModel):
 
 
 class AgentError(BaseModel):
-    code: str
+    code: str = Field(min_length=1)
     retryable: bool
-    message: str
+    message: str = Field(min_length=1)
+
+
+class ErrorResponse(BaseModel):
+    """Ошибка HTTP-уровня (agent-api.yaml#ErrorResponse); request_id=None, если запрос нечитаем."""
+
+    request_id: str | None = None
+    error: AgentError
 
 
 class ChatResponse(BaseModel):
@@ -63,7 +69,7 @@ class ChatResponse(BaseModel):
 
     version: Literal["1"] = "1"
     request_id: str
-    reply: str
+    reply: str = Field(min_length=1)
     actions: list[Action] = Field(default_factory=list)
     sources: list[Source] = Field(default_factory=list)
     error: AgentError | None = None

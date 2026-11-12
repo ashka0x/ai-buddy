@@ -20,7 +20,7 @@ class FakeLLM:
         return cls(
             [
                 cls.tool(
-                    "prepare_action", {"tool": "create_leave", "args": {"date": "2026-12-01"}}
+                    "prepare_action", {"kind": "create_leave", "args": {"date": "2026-12-01"}}
                 ),
                 cls.text(
                     "Черновик заявки готов. Проверьте параметры и подтвердите действие. (тестовые данные)"

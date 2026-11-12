@@ -51,19 +51,19 @@ def build_app(backend: MockBackend):
     srv = MCPServer("mock-backend")
 
     @srv.tool()
-    async def prepare_action(tool: str, args: dict, ctx: Context) -> str:
+    async def prepare_action(kind: str, args: dict, ctx: Context) -> str:
         """Подготовить действие (черновик). Вернёт action_id и needs_confirmation."""
         backend.calls.append(
-            {"token": _token(ctx), "tool": "prepare_action", "args": args, "name": tool}
+            {"token": _token(ctx), "tool": "prepare_action", "args": args, "kind": kind}
         )
-        if tool == "forbidden_tool":
+        if kind == "forbidden_kind":
             return _error("policy_denied", "Операция недоступна для вашей роли")
-        if tool == "create_leave" and "date" not in args:
+        if kind == "create_leave" and "date" not in args:
             return _error("invalid_args", "Не указана дата отгула")
         action_id = f"act-{len(backend.actions) + 1}"
-        backend.actions[action_id] = {"tool": tool, "args": args}
+        backend.actions[action_id] = {"kind": kind, "args": args}
         return json.dumps(
-            {"action_id": action_id, "status": "needs_confirmation", "tool": tool, "args": args}
+            {"action_id": action_id, "status": "needs_confirmation", "kind": kind, "args": args}
         )
 
     @srv.tool()

@@ -4,6 +4,8 @@ from tests.mock_mcp.server import MockBackend, start_in_thread
 
 TOKEN_A = "token-user-a"
 TOKEN_B = "token-user-b"
+SERVICE_TOKEN = "service-secret-for-tests"
+AUTH = {"Authorization": f"Bearer {SERVICE_TOKEN}"}
 
 
 @pytest.fixture
@@ -28,11 +30,18 @@ def make_client(mcp_url):
 
     def _make(overrides: dict | None = None, **settings_kw) -> TestClient:
         app = create_app()
-        settings = Settings(**{"backend_mcp_url": mcp_url, "mcp_timeout_s": 3.0, **settings_kw})
+        settings = Settings(
+            **{
+                "backend_mcp_url": mcp_url,
+                "mcp_timeout_s": 3.0,
+                "agent_service_token": SERVICE_TOKEN,
+                **settings_kw,
+            }
+        )
         app.dependency_overrides[get_settings] = lambda: settings
         for dep, impl in (overrides or {}).items():
             app.dependency_overrides[dep] = impl
-        return TestClient(app)
+        return TestClient(app, headers=AUTH, raise_server_exceptions=False)
 
     return _make
 

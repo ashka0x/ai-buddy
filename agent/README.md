@@ -9,7 +9,7 @@ Python 3.12, `uv`, FastAPI, `mcp==2.3.0` (Python SDK, Streamable HTTP).
 ## Запуск
 ```bash
 cd agent
-cp .env.example .env
+cp .env.example .env   # задайте AGENT_SERVICE_TOKEN: без него /chat отвечает 503
 uv sync
 # терминал 1 — мок MCP-сервера backend (токен dev-token)
 uv run python -m tests.mock_mcp.server
@@ -19,7 +19,7 @@ uv run uvicorn app.api.main:app --port 8000
 Проверка:
 ```bash
 curl -s localhost:8000/health
-curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' -d '{
+curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \n  -H "Authorization: Bearer $AGENT_SERVICE_TOKEN" -d '{
   "request_id":"r-1","conversation_id":"c-1",
   "user":{"id":"u-1","role":"intern","team_id":"t-3"},
   "message":"request leave","execution_context":{"run_token":"dev-token"}}'

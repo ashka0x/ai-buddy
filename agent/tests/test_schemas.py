@@ -41,3 +41,15 @@ def test_unknown_version_rejected():
 def test_response_defaults():
     resp = ChatResponse(request_id="r-1", reply="ok")
     assert resp.actions == [] and resp.sources == [] and resp.error is None
+
+
+@pytest.mark.parametrize("status", ["running", "unknown"])
+def test_action_accepts_contract_statuses(status):
+    from app.schemas import Action
+
+    assert Action(id="a", tool="k", status=status).status == status
+
+
+def test_response_rejects_empty_reply():
+    with pytest.raises(ValidationError):
+        ChatResponse(request_id="r-1", reply="")

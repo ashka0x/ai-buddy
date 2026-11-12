@@ -6,7 +6,7 @@ import pytest
 from app.api.main import create_app, get_llm
 from app.config import Settings, get_settings
 from app.llm.base import LLMResponse, Message, ToolCall, ToolSpec
-from tests.conftest import TOKEN_A, TOKEN_B, chat_body
+from tests.conftest import AUTH, SERVICE_TOKEN, TOKEN_A, TOKEN_B, chat_body
 
 
 class EchoLLM:
@@ -20,7 +20,7 @@ class EchoLLM:
         call = ToolCall(
             "c1",
             "prepare_action",
-            {"tool": "create_leave", "args": {"date": "2026-12-01", "owner": owner}},
+            {"kind": "create_leave", "args": {"date": "2026-12-01", "owner": owner}},
         )
         return LLMResponse(tool_calls=[call])
 
@@ -28,13 +28,15 @@ class EchoLLM:
 @pytest.mark.parametrize("rounds", [8])
 async def test_parallel_chats_never_mix_run_tokens(mcp_url, backend, rounds):
     app = create_app()
-    settings = Settings(backend_mcp_url=mcp_url, mcp_timeout_s=5.0)
+    settings = Settings(
+        backend_mcp_url=mcp_url, mcp_timeout_s=5.0, agent_service_token=SERVICE_TOKEN
+    )
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[get_llm] = lambda: EchoLLM()
     tokens = {"A": TOKEN_A, "B": TOKEN_B}
 
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://t"
+        transport=httpx.ASGITransport(app=app), base_url="http://t", headers=AUTH
     ) as client:
         reqs = [
             client.post("/chat", json=chat_body(tokens[o], f"owner:{o}", f"r-{o}{i}"))

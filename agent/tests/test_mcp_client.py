@@ -17,7 +17,7 @@ async def test_list_tools(mcp_url):
 async def test_prepare_action_ok_and_token_recorded(mcp_url, backend):
     async with McpToolGateway(mcp_url, TOKEN_A) as gw:
         res = await gw.call_tool(
-            "prepare_action", {"tool": "create_leave", "args": {"date": "2026-12-01"}}
+            "prepare_action", {"kind": "create_leave", "args": {"date": "2026-12-01"}}
         )
     assert res.ok and res.data["status"] == "needs_confirmation"
     assert backend.calls[0]["token"] == TOKEN_A
@@ -25,13 +25,13 @@ async def test_prepare_action_ok_and_token_recorded(mcp_url, backend):
 
 async def test_policy_denied(mcp_url):
     async with McpToolGateway(mcp_url, TOKEN_A) as gw:
-        res = await gw.call_tool("prepare_action", {"tool": "forbidden_tool", "args": {}})
+        res = await gw.call_tool("prepare_action", {"kind": "forbidden_kind", "args": {}})
     assert not res.ok and res.code == "policy_denied"
 
 
 async def test_invalid_args(mcp_url):
     async with McpToolGateway(mcp_url, TOKEN_A) as gw:
-        res = await gw.call_tool("prepare_action", {"tool": "create_leave", "args": {}})
+        res = await gw.call_tool("prepare_action", {"kind": "create_leave", "args": {}})
     assert not res.ok and res.code == "invalid_args"
 
 
