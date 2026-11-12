@@ -2,20 +2,25 @@
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 ActionStatus = Literal["needs_confirmation", "running", "done", "denied", "failed", "unknown"]
 
 
+MAX_TEXT = 8000
+MAX_HISTORY = 20
+
+
 class User(BaseModel):
-    id: str
-    role: str
-    team_id: str | None = None
+    id: str = Field(min_length=1)
+    role: Literal["intern", "mentor", "admin"]
+    team_id: str | None = Field(default=None, min_length=1)
+    attributes: dict[str, str] = Field(default_factory=dict)
 
 
 class HistoryMessage(BaseModel):
     role: Literal["user", "assistant"]
-    content: str
+    content: str = Field(max_length=MAX_TEXT)
 
 
 class ExecutionContext(BaseModel):
@@ -26,13 +31,22 @@ class ExecutionContext(BaseModel):
 
 class ChatRequest(BaseModel):
     version: Literal["1"] = "1"
-    request_id: str
-    conversation_id: str
+    request_id: str = Field(min_length=1)
+    conversation_id: str = Field(min_length=1)
     user: User
-    history: list[HistoryMessage] = Field(default_factory=list)
-    message: str
-    confirmed_action_id: str | None = None
+    history: list[HistoryMessage] = Field(default_factory=list, max_length=MAX_HISTORY)
+    message: str = Field(max_length=MAX_TEXT)
+    confirmed_action_id: str | None = Field(default=None, min_length=1)
     execution_context: ExecutionContext
+
+    @model_validator(mode="after")
+    def _message_matches_mode(self) -> "ChatRequest":
+        if self.confirmed_action_id is None:
+            if not self.message.strip():
+                raise ValueError("message must be non-empty without confirmed_action_id")
+        elif self.message != "":
+            raise ValueError("message must be empty with confirmed_action_id")
+        return self
 
 
 class Action(BaseModel):

@@ -56,7 +56,9 @@ def test_confirmed_action_executes(make_client, backend):
         [FakeLLM.tool("execute_action", {"action_id": "act-1"}), FakeLLM.text("Заявка создана")]
     )
     client.app.dependency_overrides[get_llm] = llm
-    body = client.post("/chat", json={**chat_body(), "confirmed_action_id": "act-1"}).json()
+    body = client.post(
+        "/chat", json={**chat_body(message=""), "confirmed_action_id": "act-1"}
+    ).json()
     assert (
         body["actions"][0]["status"] == "done"
         and body["actions"][0]["result"]["request_id"] == "req-101"

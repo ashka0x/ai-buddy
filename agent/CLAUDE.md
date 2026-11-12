@@ -61,3 +61,12 @@ agent/
 - ~~Язык~~ → Python (FastAPI); backend на Go, связь по HTTP + MCP
 - LLM-провайдер и модель
 - Список сценариев — от него зависит набор инструментов
+
+## Принятые решения агента (бэкенд опирается на них; вопросы к бэкендеру отложены)
+- Карточка действия строится только из ответа Go (`action_id`, `kind`, `args`, `status`). Если Go отказал на `prepare_action` и `action_id` не вернул — карточки нет, причину объясняет текст ответа.
+- Отказ/ошибка Go в MCP: `{"error": {"code", "message", "retryable"}}` в structured content либо `isError`; `policy_denied` → статус `denied`, остальное → `failed`.
+- `execute_action` вызывается только с `action_id == confirmed_action_id`; иначе вызов блокируется в коде, до backend не доходит.
+- Сбой связи при `execute_action` → `unknown` + `tool_outcome_unknown` (retryable=false), повторов нет.
+- Лимиты: 5 вызовов LLM, 8 MCP `tools/call`, 120 с на обращение, MCP-вызов ограничен остатком бюджета; превышение → `step_limit` / `run_timeout`.
+- Вход валидируется строго (role-enum, длины, `message == ""` при подтверждении); `attributes` и отсутствующие `history`/`confirmed_action_id` допускаются.
+- Не сделано: отмена цикла при обрыве соединения, SSE, RAG с ACL.

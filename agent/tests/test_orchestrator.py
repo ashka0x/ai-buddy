@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from app.config import Settings
@@ -27,6 +29,8 @@ def make_request(**over) -> ChatRequest:
         "message": "Оформи отгул",
         "execution_context": {"run_token": "SECRET-TOKEN"},
     }
+    if over.get("confirmed_action_id") and "message" not in over:
+        over["message"] = ""
     return ChatRequest.model_validate({**base, **over})
 
 
@@ -129,7 +133,10 @@ async def test_unexpected_backend_status_becomes_unknown():
     res = ToolResult(ok=True, data={"action_id": "act-1", "status": "weird"})
     llm = FakeLLM([FakeLLM.tool("execute_action", {"action_id": "act-1"}), FakeLLM.text("ok")])
     resp = await run_agent(
-        make_request(), llm, FakeToolGateway({"execute_action": res}), settings()
+        make_request(confirmed_action_id="act-1"),
+        llm,
+        FakeToolGateway({"execute_action": res}),
+        settings(),
     )
     assert resp.actions[0].status == "unknown"
 
@@ -153,7 +160,10 @@ async def test_execute_denied_keeps_go_action_id():
     denied = ToolResult(ok=False, code="policy_denied", message="Нет прав")
     llm = FakeLLM([FakeLLM.tool("execute_action", {"action_id": "act-7"}), FakeLLM.text("Отказ")])
     resp = await run_agent(
-        make_request(), llm, FakeToolGateway({"execute_action": denied}), settings()
+        make_request(confirmed_action_id="act-7"),
+        llm,
+        FakeToolGateway({"execute_action": denied}),
+        settings(),
     )
     assert [(a.id, a.status) for a in resp.actions] == [("act-7", "denied")]
 
@@ -162,7 +172,10 @@ async def test_execute_error_without_action_id_has_no_card():
     bad = ToolResult(ok=False, code="invalid_args", message="x")
     llm = FakeLLM([FakeLLM.tool("execute_action", {}), FakeLLM.text("Ошибка")])
     resp = await run_agent(
-        make_request(), llm, FakeToolGateway({"execute_action": bad}), settings()
+        make_request(confirmed_action_id="act-1"),
+        llm,
+        FakeToolGateway({"execute_action": bad}),
+        settings(),
     )
     assert resp.actions == []
 
@@ -236,3 +249,48 @@ async def test_list_tools_failure_is_controlled_error():
 
     resp = await run_agent(make_request(), FakeLLM(), BrokenGateway(), settings())
     assert resp.error.code == "tool_error" and not resp.error.retryable and resp.actions == []
+
+
+@pytest.mark.parametrize("confirmed,arg", [(None, "act-1"), ("act-1", "act-2"), ("act-1", None)])
+async def test_execute_only_for_confirmed_action(confirmed, arg):
+    gw = FakeToolGateway()
+    args = {"action_id": arg} if arg else {}
+    llm = FakeLLM([FakeLLM.tool("execute_action", args), FakeLLM.text("Не могу")])
+    resp = await run_agent(make_request(confirmed_action_id=confirmed), llm, gw, settings())
+    assert gw.calls == [] and resp.actions == []
+    assert "not_confirmed" in llm.calls[1][-1].content
+
+
+async def test_continuation_sends_no_empty_user_turn():
+    llm = FakeLLM([FakeLLM.text("ok")])
+    await run_agent(make_request(confirmed_action_id="act-1"), llm, FakeToolGateway(), settings())
+    assert [m.role for m in llm.calls[0]] == ["system"]
+
+
+async def test_mcp_call_limit():
+    gw = FakeToolGateway()
+    llm = FakeLLM([FakeLLM.tool("get_profile", call_id=f"c{i}") for i in range(10)])
+    resp = await run_agent(
+        make_request(), llm, gw, settings(agent_max_iterations=10, agent_max_mcp_calls=2)
+    )
+    assert len(gw.calls) == 2 and resp.error.code == "step_limit"
+
+
+async def test_mcp_timeout_is_capped_by_remaining_budget():
+    gw = FakeToolGateway()
+    llm = FakeLLM([FakeLLM.tool("get_profile"), FakeLLM.text("ok")])
+    await run_agent(make_request(), llm, gw, settings(mcp_timeout_s=10.0, agent_budget_s=2.0))
+    assert 0 < gw.timeouts[0] <= 2.0
+
+
+async def test_budget_spent_before_mcp_call():
+    class SlowLLM(FakeLLM):
+        async def complete(self, messages, tools):
+            await asyncio.sleep(0.1)
+            return await super().complete(messages, tools)
+
+    llm = SlowLLM([FakeLLM.tool("get_profile"), FakeLLM.text("ok")])
+    resp = await run_agent(
+        make_request(), llm, FakeToolGateway(), settings(agent_budget_s=0.05, llm_timeout_s=1.0)
+    )
+    assert resp.error.code == "run_timeout"

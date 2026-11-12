@@ -53,3 +53,34 @@ def test_action_accepts_contract_statuses(status):
 def test_response_rejects_empty_reply():
     with pytest.raises(ValidationError):
         ChatResponse(request_id="r-1", reply="")
+
+
+def _bad(**over):
+    return {**REQUEST, **over}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        _bad(user={"id": "u", "role": "superuser", "team_id": None}),
+        _bad(user={"id": "", "role": "intern"}),
+        _bad(user={"id": "u", "role": "intern", "team_id": ""}),
+        _bad(message="x" * 8001),
+        _bad(history=[{"role": "user", "content": "x"}] * 21),
+        _bad(history=[{"role": "system", "content": "x"}]),
+        _bad(history=[{"role": "user", "content": "x" * 8001}]),
+        _bad(message="   "),
+        _bad(message="текст", confirmed_action_id="a-1"),
+        _bad(message=" ", confirmed_action_id="a-1"),
+        _bad(message="", confirmed_action_id=""),
+        _bad(request_id=""),
+    ],
+)
+def test_strict_request_validation(payload):
+    with pytest.raises(ValidationError):
+        ChatRequest.model_validate(payload)
+
+
+def test_continuation_request_is_valid():
+    req = ChatRequest.model_validate(_bad(message="", confirmed_action_id="a-1"))
+    assert req.confirmed_action_id == "a-1"

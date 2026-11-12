@@ -95,8 +95,10 @@ async def run_agent(
 
     messages = [Message("system", build_system_message(request.user, request.confirmed_action_id))]
     messages += [Message(m.role, m.content) for m in request.history]
-    messages.append(Message("user", request.message))
+    if request.message:  # при продолжении после подтверждения user-хода нет
+        messages.append(Message("user", request.message))
     actions: list[Action] = []
+    mcp_calls = 0
 
     for _ in range(settings.agent_max_iterations):
         remaining = deadline - time.monotonic()
@@ -126,9 +128,25 @@ async def run_agent(
                 result = ToolResult(
                     ok=False, code="unknown_tool", message=f"Инструмент {call.name} не существует"
                 )
+            elif call.name == "execute_action" and (
+                request.confirmed_action_id is None
+                or call.args.get("action_id") != request.confirmed_action_id
+            ):
+                # Исполнять можно только то, что пользователь подтвердил в Go.
+                result = ToolResult(
+                    ok=False, code="not_confirmed", message="Это действие не подтверждено"
+                )
             else:
-                result = await gateway.call_tool(call.name, call.args)
-            action = _to_action(call, result)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return _failure(request, "run_timeout", actions)
+                if mcp_calls >= settings.agent_max_mcp_calls:
+                    return _failure(request, "step_limit", actions)
+                mcp_calls += 1
+                result = await gateway.call_tool(
+                    call.name, call.args, min(settings.mcp_timeout_s, remaining)
+                )
+            action = None if result.code == "not_confirmed" else _to_action(call, result)
             if action is not None:
                 actions.append(action)
             messages.append(_tool_message(call, result))

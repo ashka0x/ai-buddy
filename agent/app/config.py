@@ -17,6 +17,7 @@ class Settings(BaseSettings):
 
     agent_max_iterations: int = 5
     agent_budget_s: float = 120.0
+    agent_max_mcp_calls: int = 8
 
     backend_mcp_url: str = "http://localhost:8080/mcp"
     mcp_timeout_s: float = 10.0

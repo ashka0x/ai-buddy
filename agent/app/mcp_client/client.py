@@ -1,4 +1,5 @@
 import asyncio
+import json
 from contextlib import AsyncExitStack
 from typing import Any
 
@@ -50,10 +51,14 @@ class McpToolGateway:
             for t in result.tools
         ]
 
-    async def call_tool(self, name: str, args: dict[str, Any]) -> ToolResult:
+    async def call_tool(
+        self, name: str, args: dict[str, Any], timeout_s: float | None = None
+    ) -> ToolResult:
         assert self._session is not None
         try:
-            res = await asyncio.wait_for(self._session.call_tool(name, args), self._timeout)
+            res = await asyncio.wait_for(
+                self._session.call_tool(name, args), timeout_s or self._timeout
+            )
         except Exception as exc:
             return ToolResult(
                 ok=False,
@@ -61,5 +66,9 @@ class McpToolGateway:
                 message=f"Сбой вызова инструмента: {type(exc).__name__}",
                 retryable=True,
             )
+        structured = res.structured_content
+        if isinstance(structured, dict) and structured:
+            # Структурированный ответ надёжнее разбора текста; оборачиваем в тот же формат.
+            return parse_tool_result(res.is_error, json.dumps(structured))
         text = "".join(getattr(c, "text", "") for c in res.content)
         return parse_tool_result(res.is_error, text)

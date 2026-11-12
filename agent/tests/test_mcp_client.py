@@ -11,7 +11,7 @@ from tests.conftest import TOKEN_A
 async def test_list_tools(mcp_url):
     async with McpToolGateway(mcp_url, TOKEN_A) as gw:
         names = {t.name for t in await gw.list_tools()}
-    assert names == {"prepare_action", "execute_action"}
+    assert {"prepare_action", "execute_action"} <= names
 
 
 async def test_prepare_action_ok_and_token_recorded(mcp_url, backend):

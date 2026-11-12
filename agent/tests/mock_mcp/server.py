@@ -3,7 +3,6 @@
 Запуск вручную: `uv run python -m tests.mock_mcp.server` (порт 8080, токен `dev-token`).
 """
 
-import json
 import socket
 import threading
 import time
@@ -22,8 +21,8 @@ class MockBackend:
     actions: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
-def _error(code: str, message: str, retryable: bool = False) -> str:
-    return json.dumps({"error": {"code": code, "message": message, "retryable": retryable}})
+def _error(code: str, message: str, retryable: bool = False) -> dict[str, Any]:
+    return {"error": {"code": code, "message": message, "retryable": retryable}}
 
 
 class _BearerAuth:
@@ -51,7 +50,7 @@ def build_app(backend: MockBackend):
     srv = MCPServer("mock-backend")
 
     @srv.tool()
-    async def prepare_action(kind: str, args: dict, ctx: Context) -> str:
+    async def prepare_action(kind: str, args: dict, ctx: Context) -> dict[str, Any]:
         """Подготовить действие (черновик). Вернёт action_id и needs_confirmation."""
         backend.calls.append(
             {"token": _token(ctx), "tool": "prepare_action", "args": args, "kind": kind}
@@ -62,12 +61,10 @@ def build_app(backend: MockBackend):
             return _error("invalid_args", "Не указана дата отгула")
         action_id = f"act-{len(backend.actions) + 1}"
         backend.actions[action_id] = {"kind": kind, "args": args}
-        return json.dumps(
-            {"action_id": action_id, "status": "needs_confirmation", "kind": kind, "args": args}
-        )
+        return {"action_id": action_id, "status": "needs_confirmation", "kind": kind, "args": args}
 
     @srv.tool()
-    async def execute_action(action_id: str, ctx: Context) -> str:
+    async def execute_action(action_id: str, ctx: Context) -> dict[str, Any]:
         """Исполнить подтверждённое действие по action_id."""
         backend.calls.append(
             {"token": _token(ctx), "tool": "execute_action", "args": {"action_id": action_id}}
@@ -75,13 +72,28 @@ def build_app(backend: MockBackend):
         action = backend.actions.get(action_id)
         if action is None:
             return _error("invalid_args", f"Действие {action_id} не найдено")
-        return json.dumps(
-            {
-                "action_id": action_id,
-                "status": "done",
-                "result": {"request_id": "req-101", "status": "pending"},
-            }
+        return {
+            "action_id": action_id,
+            "status": "done",
+            "result": {"request_id": "req-101", "status": "pending"},
+        }
+
+    @srv.tool()
+    async def get_current_user(ctx: Context) -> dict[str, Any]:
+        """Кто вызывает: id, role, team_id из проверенного токена."""
+        backend.calls.append({"token": _token(ctx), "tool": "get_current_user", "args": {}})
+        return {"id": "u-1", "role": "intern", "team_id": "t-3"}
+
+    @srv.tool()
+    async def get_action(action_id: str, ctx: Context) -> dict[str, Any]:
+        """Состояние действия владельца."""
+        backend.calls.append(
+            {"token": _token(ctx), "tool": "get_action", "args": {"action_id": action_id}}
         )
+        action = backend.actions.get(action_id)
+        if action is None:
+            return _error("invalid_args", f"Действие {action_id} не найдено")
+        return {"action_id": action_id, "status": "needs_confirmation", "kind": action["kind"]}
 
     app = srv.streamable_http_app(stateless_http=True)
     app.add_middleware(_BearerAuth, backend=backend)
