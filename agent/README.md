@@ -1,0 +1,45 @@
+# agent/ — «мозг» AI-buddy
+
+FastAPI-сервис: `POST /chat` → цикл LLM ↔ MCP-инструменты backend → ответ с карточками действий.
+Контракт с backend: [`specs/agent-backend-contract.md`](../specs/agent-backend-contract.md).
+
+## Версии
+Python 3.12, `uv`, FastAPI, `mcp==2.3.0` (Python SDK, Streamable HTTP).
+
+## Запуск
+```bash
+cd agent
+cp .env.example .env
+uv sync
+# терминал 1 — мок MCP-сервера backend (токен dev-token)
+uv run python -m tests.mock_mcp.server
+# терминал 2 — агент
+uv run uvicorn app.api.main:app --port 8000
+```
+Проверка:
+```bash
+curl -s localhost:8000/health
+curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' -d '{
+  "request_id":"r-1","conversation_id":"c-1",
+  "user":{"id":"u-1","role":"intern","team_id":"t-3"},
+  "message":"request leave","execution_context":{"run_token":"dev-token"}}'
+```
+Ожидаемо: `actions[0].status = "needs_confirmation"`.
+
+С `LLM_PROVIDER=fake` отвечает `FakeLLM` по демо-сценарию (без сети). Реальный провайдер не выбран.
+
+## Тесты и покрытие
+```bash
+uv run pytest        # отчёт в терминале, htmlcov/index.html, coverage.xml
+uv run ruff check .
+```
+Считается только `app/` (без тестов); порог 85% — сборка падает ниже него.
+
+## Docker
+```bash
+docker build -t ai-buddy-agent .
+docker run -p 8000:8000 --env-file .env ai-buddy-agent
+```
+
+## Безопасность
+`run_token` — `SecretStr`, не попадает в промпт и логи; MCP-клиент создаётся на каждое сообщение.
