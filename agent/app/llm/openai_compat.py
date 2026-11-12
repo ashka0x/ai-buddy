@@ -51,11 +51,14 @@ class OpenAICompatLLM:
         model: str,
         api_key: str,
         timeout_s: float,
+        project: str = "",
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._model = model
         self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        if project:
+            self._headers["OpenAI-Project"] = project
         self._client = client or httpx.AsyncClient(timeout=timeout_s)
 
     async def complete(self, messages: list[Message], tools: list[ToolSpec]) -> LLMResponse:

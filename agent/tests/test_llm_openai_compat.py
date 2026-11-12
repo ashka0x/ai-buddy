@@ -85,3 +85,31 @@ def test_factory_builds_and_validates():
     assert isinstance(build_llm(s), OpenAICompatLLM)
     with pytest.raises(LLMNotConfigured):
         build_llm(Settings(llm_provider="openai_compat", llm_model="m", llm_base_url=""))
+
+
+async def test_project_header_sent_when_set():
+    seen = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen["project"] = req.headers.get("openai-project")
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    llm = OpenAICompatLLM(
+        base_url="http://x/v1", model="m", api_key="k", timeout_s=5, project="b1g", client=client
+    )
+    await llm.complete([Message("user", "q")], [])
+    assert seen["project"] == "b1g"
+
+
+def test_factory_builds_yandex_model_uri():
+    base = {"llm_provider": "openai_compat", "llm_base_url": "http://x", "llm_folder_id": "b1g"}
+    llm = build_llm(Settings(llm_model="yandexgpt/latest", **base))
+    assert llm._model == "gpt://b1g/yandexgpt/latest"
+    assert llm._headers["OpenAI-Project"] == "b1g"
+    full = build_llm(Settings(llm_model="gpt://other/m/latest", **base))
+    assert full._model == "gpt://other/m/latest"
+    plain = build_llm(
+        Settings(llm_provider="openai_compat", llm_base_url="http://x", llm_model="m")
+    )
+    assert plain._model == "m" and "OpenAI-Project" not in plain._headers

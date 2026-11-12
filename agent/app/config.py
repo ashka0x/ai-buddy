@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_model: str = ""
     llm_api_key: SecretStr = SecretStr("")
+    # Yandex AI Studio: ID каталога; задаёт заголовок OpenAI-Project и URI модели gpt://<folder>/<model>
+    llm_folder_id: str = ""
     llm_timeout_s: float = 30.0
 
     agent_max_iterations: int = 5

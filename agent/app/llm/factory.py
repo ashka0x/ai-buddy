@@ -8,6 +8,14 @@ class LLMNotConfigured(Exception):
     """Провайдер не выбран или не реализован: агент не может принять обращение."""
 
 
+def _model_uri(settings: Settings) -> str:
+    """Yandex AI Studio принимает модель как gpt://<folder_id>/<model>; готовый URI не трогаем."""
+    model = settings.llm_model
+    if settings.llm_folder_id and "://" not in model:
+        return f"gpt://{settings.llm_folder_id}/{model}"
+    return model
+
+
 def build_llm(settings: Settings) -> LLMClient:
     if settings.llm_provider == "fake":
         return FakeLLM.demo()
@@ -16,7 +24,8 @@ def build_llm(settings: Settings) -> LLMClient:
             raise LLMNotConfigured("openai_compat: LLM_BASE_URL и LLM_MODEL обязательны")
         return OpenAICompatLLM(
             base_url=settings.llm_base_url,
-            model=settings.llm_model,
+            model=_model_uri(settings),
+            project=settings.llm_folder_id,
             api_key=settings.llm_api_key.get_secret_value(),
             timeout_s=settings.llm_timeout_s,
         )
