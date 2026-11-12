@@ -4,7 +4,7 @@ import pytest
 
 from app.config import Settings
 from app.llm.base import LLMError, Message
-from app.llm.factory import build_llm
+from app.llm.factory import LLMNotConfigured, build_llm
 from app.llm.fake import FakeLLM
 
 
@@ -36,5 +36,5 @@ async def test_empty_script_fallback():
 
 def test_factory_fake_and_unknown():
     assert isinstance(build_llm(Settings(llm_provider="fake")), FakeLLM)
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(LLMNotConfigured):
         build_llm(Settings(llm_provider="openai"))

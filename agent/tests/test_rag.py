@@ -1,0 +1,80 @@
+import pytest
+
+from app.rag.index import Chunk, KnowledgeBase, is_allowed, to_source
+from app.schemas import User
+
+
+def user(role="intern", uid="u-1", team="t-3") -> User:
+    return User(id=uid, role=role, team_id=team)
+
+
+def chunk(**over) -> Chunk:
+    base = {
+        "id": "d#chunk-001",
+        "title": "T",
+        "url": None,
+        "text": "отгул оформляется заявкой",
+        "allowed_roles": ("intern",),
+        "visibility": "company",
+        "team_id": None,
+        "owner_id": None,
+        "is_test_data": True,
+    }
+    return Chunk(**{**base, **over})
+
+
+@pytest.mark.parametrize(
+    "u,c,expected",
+    [
+        (user(), chunk(), True),
+        (user("mentor"), chunk(), False),  # роль не в allowed_roles
+        (user("admin"), chunk(), False),  # admin без обхода ACL
+        (user(), chunk(visibility="team", team_id="t-3"), True),
+        (user(), chunk(visibility="team", team_id="t-9"), False),
+        (user(team=None), chunk(visibility="team", team_id="t-3"), False),
+        (user(), chunk(visibility="private", owner_id="u-1"), True),
+        (user(), chunk(visibility="private", owner_id="u-2"), False),
+        (user(), chunk(allowed_roles=()), False),  # нет ACL
+        (user(), chunk(allowed_roles=("hacker",)), False),  # некорректный ACL
+        (user(), chunk(visibility="secret"), False),
+        (user(), chunk(visibility="team", team_id=None), False),
+        (user(), chunk(visibility="private", owner_id=None), False),
+    ],
+)
+def test_is_allowed(u, c, expected):
+    assert is_allowed(u, c) is expected
+
+
+def test_search_filters_before_ranking():
+    kb = KnowledgeBase(
+        [
+            chunk(id="a#1", visibility="team", team_id="t-9", text="отгул отгул отгул секрет"),
+            chunk(id="b#1", text="отгул оформляется заявкой"),
+        ]
+    )
+    assert [c.id for c in kb.search(user(), "как оформить отгул")] == ["b#1"]
+
+
+def test_invalid_acl_not_indexed_and_no_match_is_empty():
+    kb = KnowledgeBase([chunk(allowed_roles=())])
+    assert kb.search(user(), "отгул") == []
+    assert KnowledgeBase([chunk()]).search(user(), "погода на марсе") == []
+
+
+def test_builtin_docs_respect_roles_and_teams():
+    kb = KnowledgeBase.from_file()
+
+    def ids(u, q):
+        return {c.id for c in kb.search(u, q)}
+
+    assert any(i.startswith("doc-onboarding#chunk-") for i in ids(user(), "оформить отгул"))
+    assert ids(user(), "обратная связь еженедельная") == set()  # руководство — для mentor
+    assert ids(user("mentor"), "обратная связь еженедельная") != set()
+    assert ids(user(team="t-3"), "стендап ретроспектива") != set()
+    assert ids(user(team="t-7"), "стендап ретроспектива") == set()
+
+
+def test_source_snippet_is_truncated_and_marked_test_data():
+    src = to_source(chunk(text="а" * 1000))
+    assert len(src.snippet) <= 301 and src.is_test_data and src.id == "d#chunk-001"
+    assert to_source(chunk(text="коротко")).snippet == "коротко"

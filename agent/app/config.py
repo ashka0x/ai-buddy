@@ -12,12 +12,13 @@ class Settings(BaseSettings):
 
     llm_provider: str = "fake"
     llm_model: str = ""
-    llm_api_key: str = ""
+    llm_api_key: SecretStr = SecretStr("")
     llm_timeout_s: float = 30.0
 
     agent_max_iterations: int = 5
     agent_budget_s: float = 120.0
     agent_max_mcp_calls: int = 8
+    sse_heartbeat_s: float = 15.0
 
     backend_mcp_url: str = "http://localhost:8080/mcp"
     mcp_timeout_s: float = 10.0

@@ -1,19 +1,25 @@
+import asyncio
 import hmac
+import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
+from functools import lru_cache
+from typing import Any
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
+from app.api.negotiate import SSE, choose_format
 from app.config import Settings, get_settings
 from app.llm.base import LLMClient
-from app.llm.factory import build_llm
+from app.llm.factory import LLMNotConfigured, build_llm
 from app.logging import setup_logging
 from app.mcp_client.base import McpConnectionError, ToolGateway
 from app.mcp_client.client import McpToolGateway
-from app.orchestrator.loop import USER_MESSAGES, run_agent
+from app.orchestrator.loop import USER_MESSAGES, Emit, run_agent
+from app.rag.index import KnowledgeBase
 from app.schemas import AgentError, ChatRequest, ChatResponse, ErrorResponse
 
 log = logging.getLogger(__name__)
@@ -25,6 +31,11 @@ GatewayFactory = Callable[[str], AbstractAsyncContextManager[ToolGateway]]
 
 def get_llm(settings: Settings = Depends(get_settings)) -> LLMClient:
     return build_llm(settings)
+
+
+@lru_cache
+def get_kb() -> KnowledgeBase:
+    return KnowledgeBase.from_file()
 
 
 def get_gateway_factory(settings: Settings = Depends(get_settings)) -> GatewayFactory:
@@ -74,6 +85,10 @@ def create_app() -> FastAPI:
             length = request.headers.get("content-length", "")
             if length.isdigit() and int(length) > MAX_BODY_BYTES:
                 return error_response(413, "payload_too_large", "Тело запроса больше 1 MiB.")
+            if choose_format(request.headers.get("accept")) is None:
+                return error_response(
+                    406, "not_acceptable", "Поддерживаются application/json и text/event-stream."
+                )
         return await call_next(request)
 
     @app.exception_handler(RequestValidationError)
@@ -95,6 +110,11 @@ def create_app() -> FastAPI:
             request_id=request_id,
         )
 
+    @app.exception_handler(LLMNotConfigured)
+    async def llm_not_configured(_: Request, exc: LLMNotConfigured) -> JSONResponse:
+        log.error("LLM-провайдер не настроен: %s", exc)
+        return error_response(503, "agent_unavailable", "Агент не настроен.", retryable=True)
+
     @app.exception_handler(Exception)
     async def internal_error(_: Request, exc: Exception) -> JSONResponse:
         log.error("Unhandled error: %s", type(exc).__name__)
@@ -104,17 +124,18 @@ def create_app() -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.post("/chat", response_model=ChatResponse)
-    async def chat(
+    async def process(
         request: ChatRequest,
-        llm: LLMClient = Depends(get_llm),
-        open_gateway: GatewayFactory = Depends(get_gateway_factory),
-        settings: Settings = Depends(get_settings),
+        llm: LLMClient,
+        open_gateway: GatewayFactory,
+        settings: Settings,
+        kb: KnowledgeBase,
+        emit: Emit | None = None,
     ) -> ChatResponse:
         token = request.execution_context.run_token.get_secret_value()
         try:
             async with open_gateway(token) as gateway:
-                return await run_agent(request, llm, gateway, settings)
+                return await run_agent(request, llm, gateway, settings, kb, emit)
         except McpConnectionError:
             message = USER_MESSAGES["tool_error"]
             return ChatResponse(
@@ -122,6 +143,69 @@ def create_app() -> FastAPI:
                 reply=message,
                 error=AgentError(code="tool_error", retryable=False, message=message),
             )
+
+    def sse_frame(event: str, data: dict[str, Any]) -> str:
+        return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+    async def sse_stream(
+        request: ChatRequest,
+        llm: LLMClient,
+        open_gateway: GatewayFactory,
+        settings: Settings,
+        kb: KnowledgeBase,
+    ) -> AsyncIterator[str]:
+        queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
+
+        async def emit(event: str, data: dict[str, Any]) -> None:
+            await queue.put((event, data))
+
+        async def work() -> None:
+            try:
+                resp = await process(request, llm, open_gateway, settings, kb, emit)
+                await queue.put(("final", resp.model_dump(mode="json")))
+            except Exception as exc:
+                log.error("Unhandled error in stream: %s", type(exc).__name__)
+                err = AgentError(
+                    code="internal_error", retryable=False, message="Внутренняя ошибка агента."
+                )
+                body = ErrorResponse(request_id=request.request_id, error=err)
+                await queue.put(("error", body.model_dump()))
+
+        task = asyncio.create_task(work())
+        try:
+            yield sse_frame(
+                "status", {"version": "1", "request_id": request.request_id, "stage": "accepted"}
+            )
+            while True:
+                try:
+                    event, data = await asyncio.wait_for(queue.get(), settings.sse_heartbeat_s)
+                except TimeoutError:
+                    yield ": ping\n\n"
+                    continue
+                yield sse_frame(event, data)
+                if event in ("final", "error"):
+                    return
+        finally:
+            # Обрыв клиента или конец потока: цикл отменяется, MCP-клиент закрывается.
+            task.cancel()
+
+    @app.post("/chat", response_model=None)
+    async def chat(
+        request: ChatRequest,
+        http: Request,
+        llm: LLMClient = Depends(get_llm),
+        open_gateway: GatewayFactory = Depends(get_gateway_factory),
+        settings: Settings = Depends(get_settings),
+        kb: KnowledgeBase = Depends(get_kb),
+    ) -> Response:
+        if choose_format(http.headers.get("accept")) == SSE:
+            return StreamingResponse(
+                sse_stream(request, llm, open_gateway, settings, kb),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        resp = await process(request, llm, open_gateway, settings, kb)
+        return JSONResponse(resp.model_dump(mode="json"))
 
     return app
 

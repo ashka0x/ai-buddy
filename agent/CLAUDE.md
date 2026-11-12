@@ -46,7 +46,7 @@ agent/
 - [x] Вертикальный срез (каркас, FakeLLM + мок MCP): `POST /chat` → цикл → `prepare_action` через мок MCP → черновик → подтверждение → результат → ответ со статусом
 - [x] Тест изоляции: два параллельных `/chat` разных пользователей не путают `run_token`
 - [x] Тесты на отказы backend (`policy_denied`, `invalid_args`) — агент корректно объясняет пользователю
-- [ ] `search_checklist` по тестовому чек-листу с ACL-фильтром (role + visibility + team_id/owner_id, `specs/backend-agent-decisions.md` §4)
+- [x] `search_knowledge` (вместо search_checklist; пока на синтетических документах), по тестовому чек-листу с ACL-фильтром (role + visibility + team_id/owner_id, `specs/backend-agent-decisions.md` §4)
 - [ ] SDD-спецификации поведения агента и каждого инструмента в `specs/`
 - [x] Контракт agent ↔ backend (`specs/agent-backend-contract.md`)
 - [x] OpenAPI-схема `specs/agent-api.yaml` (зафиксирована backend-разработчиком)
@@ -69,4 +69,7 @@ agent/
 - Сбой связи при `execute_action` → `unknown` + `tool_outcome_unknown` (retryable=false), повторов нет.
 - Лимиты: 5 вызовов LLM, 8 MCP `tools/call`, 120 с на обращение, MCP-вызов ограничен остатком бюджета; превышение → `step_limit` / `run_timeout`.
 - Вход валидируется строго (role-enum, длины, `message == ""` при подтверждении); `attributes` и отсутствующие `history`/`confirmed_action_id` допускаются.
-- Не сделано: отмена цикла при обрыве соединения, SSE, RAG с ACL.
+- SSE (`Accept: text/event-stream`): status → action → final|error, ping каждые 15 с; при обрыве клиента цикл отменяется, MCP-клиент закрывается. Accept без допустимого формата → 406, равные q → JSON.
+- RAG: `app/rag` — in-memory поиск по синтетическим документам; ACL (role + visibility + team_id/owner_id) применяется до ранжирования и до передачи модели; `sources` строит код (`document_id#chunk_id`). Локальный инструмент `search_knowledge`, не MCP.
+- Нет настроенного LLM-провайдера → 503 `agent_unavailable`.
+- Не сделано: интеграционный прогон с реальным Go, реальный LLM-провайдер, векторный поиск.

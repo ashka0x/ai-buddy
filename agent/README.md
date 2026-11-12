@@ -43,3 +43,7 @@ docker run -p 8000:8000 --env-file .env ai-buddy-agent
 
 ## Безопасность
 `run_token` — `SecretStr`, не попадает в промпт и логи; MCP-клиент создаётся на каждое сообщение.
+
+## SSE
+`Accept: text/event-stream` на `POST /chat` возвращает поток `status` → `action` → `final` (или `error`), см. `specs/agent-api.yaml`.
+Контрактный тест `tests/test_contract_yaml.py` проверяет ответы по схемам из этого файла.
