@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     # Yandex AI Studio: ID каталога; задаёт заголовок OpenAI-Project и URI модели gpt://<folder>/<model>
     llm_folder_id: str = ""
     llm_timeout_s: float = 30.0
+    # Корпоративный TLS-прокси: брать доверенные CA из системного хранилища (Windows/macOS)
+    llm_system_certs: bool = False
 
     agent_max_iterations: int = 5
     agent_budget_s: float = 120.0

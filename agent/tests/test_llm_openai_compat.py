@@ -113,3 +113,10 @@ def test_factory_builds_yandex_model_uri():
         Settings(llm_provider="openai_compat", llm_base_url="http://x", llm_model="m")
     )
     assert plain._model == "m" and "OpenAI-Project" not in plain._headers
+
+
+def test_system_certs_option_builds_client_with_truststore():
+    base = {"llm_provider": "openai_compat", "llm_base_url": "http://x", "llm_model": "m"}
+    llm = build_llm(Settings(**base, llm_system_certs=True, _env_file=None))
+    assert isinstance(llm._client, httpx.AsyncClient)
+    assert llm._client.timeout.read == 30.0

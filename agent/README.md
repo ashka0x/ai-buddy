@@ -29,16 +29,18 @@ curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \n  -H "
 С `LLM_PROVIDER=fake` отвечает `FakeLLM` по демо-сценарию (без сети).
 
 ## LLM-провайдер
-Выбран **Yandex AI Studio** (OpenAI-совместимый Chat Completions API), `LLM_PROVIDER=openai_compat`.
+Выбран **OpenRouter** (OpenAI-совместимый Chat Completions API), `LLM_PROVIDER=openai_compat`. Yandex AI Studio отпал: в регионе KZ у Yandex Cloud нет генерации текста (код с `LLM_FOLDER_ID` оставлен для других регионов).
 
 | Переменная | Значение |
 |---|---|
-| `LLM_BASE_URL` | `https://llm.api.cloud.yandex.net/v1` |
-| `LLM_MODEL` | `yandexgpt/latest` (нужна модель с tool calling) |
-| `LLM_FOLDER_ID` | ID каталога Yandex Cloud; из него и модели собирается `gpt://<folder>/<model>` |
-| `LLM_API_KEY` | API-ключ сервисного аккаунта с ролью `ai.languageModels.user` |
+| `LLM_BASE_URL` | `https://openrouter.ai/api/v1` |
+| `LLM_MODEL` | `anthropic/claude-haiku-5.5` (нужна модель с tool calling) |
+| `LLM_API_KEY` | ключ OpenRouter, только в `.env` |
+| `LLM_SYSTEM_CERTS` | `true`, если корпоративный прокси подменяет TLS (`CERTIFICATE_VERIFY_FAILED`): берутся сертификаты из системного хранилища |
 
-Ключ хранится только в `.env`. Запросы идут в Yandex Cloud, в промпт попадают только данные из контекста стажёра, `run_token` не передаётся. Без ключа можно работать на `LLM_PROVIDER=fake`.
+Запросы идут в OpenRouter, в промпт попадают только данные из контекста стажёра, `run_token` не передаётся. Без ключа можно работать на `LLM_PROVIDER=fake`.
+
+Живая проверка (текст + tool calling): `uv run python scripts/llm_smoke.py`. Тесты не читают `.env` и в сеть не ходят.
 
 ## Тесты и покрытие
 ```bash

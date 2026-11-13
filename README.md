@@ -64,7 +64,7 @@ cd agent
 docker compose up --build    # агент на http://localhost:8000, мок MCP — внутри сети compose
 ```
 
-Без `.env` работает на `LLM_PROVIDER=fake` и dev-токене `AGENT_SERVICE_TOKEN=dev-service-token`; для Yandex AI Studio задайте переменные из `agent/.env.example`. Проверочный `curl` — как выше, с `Authorization: Bearer dev-service-token` и `run_token` = `dev-token`.
+Без `.env` работает на `LLM_PROVIDER=fake` и dev-токене `AGENT_SERVICE_TOKEN=dev-service-token`; для OpenRouter задайте переменные из `agent/.env.example`. Проверочный `curl` — как выше, с `Authorization: Bearer dev-service-token` и `run_token` = `dev-token`.
 
 **Не проверено:** Docker на машине автора не установлен, `docker compose` не запускался. Та же связка «мок + агент» проверена без контейнеров (ответ `needs_confirmation`). Общий compose для всех сервисов (Go-backend, frontend) появится позже.
 
@@ -72,9 +72,9 @@ docker compose up --build    # агент на http://localhost:8000, мок MCP
 
 | | |
 |---|---|
-| Сервис | Yandex AI Studio (OpenAI-совместимый Chat Completions API) |
-| Модель | `yandexgpt/latest` — нужна модель с tool calling (живым прогоном не проверено) |
-| Переменные окружения | `LLM_PROVIDER=openai_compat`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_FOLDER_ID`, `LLM_API_KEY` |
+| Сервис | OpenRouter (OpenAI-совместимый Chat Completions API, `https://openrouter.ai/api/v1`) |
+| Модель | `anthropic/claude-haiku-5.5` — проверено живым прогоном 13.11.2026: текст, tool calling, `prepare_action`, таймаут LLM |
+| Переменные окружения | `LLM_PROVIDER=openai_compat`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` (за корпоративным TLS-прокси — ещё `LLM_SYSTEM_CERTS=true`) |
 | Пример конфига | `agent/.env.example` (без секретов) |
 
 Без ключа работает `LLM_PROVIDER=fake`: заготовленный демо-сценарий, без сети. Ключ хранится только в `.env`. Если провайдер не настроен, `/chat` отвечает 503.

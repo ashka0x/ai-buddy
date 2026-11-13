@@ -8,6 +8,17 @@ SERVICE_TOKEN = "service-secret-for-tests"
 AUTH = {"Authorization": f"Bearer {SERVICE_TOKEN}"}
 
 
+@pytest.fixture(autouse=True)
+def _isolate_from_dotenv(monkeypatch):
+    """Локальный agent/.env (ключ, реальный провайдер) не должен влиять на тесты: никакой сети."""
+    from app.config import Settings, get_settings
+
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 @pytest.fixture
 def backend() -> MockBackend:
     return MockBackend(valid_tokens={TOKEN_A, TOKEN_B})

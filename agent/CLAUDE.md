@@ -59,7 +59,7 @@ agent/
 
 ## Нерешённое (влияет на этот модуль)
 - ~~Язык~~ → Python (FastAPI); backend на Go, связь по HTTP + MCP
-- ~~LLM-провайдер~~ → Yandex AI Studio (OpenAI-совместимый API, `LLM_PROVIDER=openai_compat`); конкретную модель с tool calling и ключ ещё нужно проверить живым прогоном
+- ~~LLM-провайдер~~ → OpenRouter (`anthropic/claude-haiku-5.5`, `LLM_PROVIDER=openai_compat`); проверено живым прогоном 13.11.2026: текст, tool calling, `prepare_action`, `llm_timeout`
 - Список сценариев — от него зависит набор инструментов
 
 ## Принятые решения агента (бэкенд опирается на них; вопросы к бэкендеру отложены)
