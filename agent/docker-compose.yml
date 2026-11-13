@@ -1,0 +1,34 @@
+# Агент + мок MCP-сервера backend. Запуск: docker compose up --build
+# Переменные берутся из окружения или agent/.env (см. .env.example).
+services:
+  mock-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.mock
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  agent:
+    build: .
+    ports:
+      - "8000:8000"
+    depends_on:
+      mock-backend:
+        condition: service_healthy
+    environment:
+      # Только для локального демо; в реальном окружении задайте свой секрет.
+      AGENT_SERVICE_TOKEN: ${AGENT_SERVICE_TOKEN:-dev-service-token}
+      BACKEND_MCP_URL: http://mock-backend:8080/mcp
+      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_FOLDER_ID: ${LLM_FOLDER_ID:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5

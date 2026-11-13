@@ -3,6 +3,7 @@
 Запуск вручную: `uv run python -m tests.mock_mcp.server` (порт 8080, токен `dev-token`).
 """
 
+import os
 import socket
 import threading
 import time
@@ -123,5 +124,10 @@ def start_in_thread(backend: MockBackend, port: int | None = None):
 
 
 if __name__ == "__main__":
+    # В Docker Compose: MOCK_HOST=0.0.0.0. Локально по умолчанию только localhost.
     be = MockBackend(valid_tokens={"dev-token"})
-    uvicorn.run(build_app(be), port=8080)
+    uvicorn.run(
+        build_app(be),
+        host=os.environ.get("MOCK_HOST", "127.0.0.1"),
+        port=int(os.environ.get("MOCK_PORT", "8080")),
+    )
