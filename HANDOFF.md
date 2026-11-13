@@ -1,0 +1,82 @@
+# HANDOFF — состояние проекта на 13.11.2026
+
+Точка входа для того, кто продолжает работу (человек или Claude Code) на другом компьютере. Секретов здесь нет.
+Общий контекст и требования кейса — в [`CLAUDE.md`](CLAUDE.md), запуск и проверка — в [`README.md`](README.md).
+
+## Где мы
+- Ветка `feat/agent-p2` (последний коммит на момент записи — `3c51b9b`), PR в `main` открыт вручную (`gh` на машине автора не было).
+- В репозитории только `agent/` (Python, FastAPI) и `specs/`. Backend (Go), frontend, mocks, общий `docker-compose.yml` — **ещё нет**.
+- Прогресс по агенту: P0–P2 по контракту бэкендера, RAG с ACL, LLM через OpenRouter, SDD-спеки, набор вопросов, оценочный прогон.
+
+## Что готово и проверено
+| Область | Состояние | Где |
+|---|---|---|
+| HTTP-сервис `POST /chat` | JSON и SSE, Bearer-авторизация, строгая валидация, лимиты, 503 без LLM | `agent/app/api/` |
+| Цикл LLM ↔ MCP | до 5 вызовов LLM, 8 MCP-вызовов, бюджет 120 с, понятные сбои | `agent/app/orchestrator/loop.py` |
+| Действия | `prepare_action` → подтверждение → `execute_action`; ID карточки только от Go | `specs/agent/agent-actions.md` |
+| Права | `user_id`/`team_id`/`owner_id` вырезаются из аргументов моделей; `run_token` не в промпте и логах | `specs/agent/agent-access.md` |
+| RAG | поиск с ACL (роль, видимость, команда, владелец) до ранжирования; учебный чек-лист, 47 фрагментов | `agent/app/rag/` |
+| LLM | OpenRouter, `anthropic/claude-haiku-5.5`; живой прогон: текст, tool calling, `prepare_action`, таймаут | `agent/app/llm/` |
+| Тесты | 169 тестов + 1 `xfail`, покрытие ≈ 99% (порог 85%), без сети и без чтения `.env` | `agent/tests/` |
+| Оценка модели | сценарий «отгул»: 5 случаев × 5 повторов = 25/25 | `agent/scripts/eval_scenarios.py`, `specs/agent/scenario-leave.md` |
+| Спеки (SDD) | цикл, действия, RAG, доступ, сценарий «отгул»; у требований есть трассировка на тесты | `specs/agent/` |
+
+## Что НЕ проверено
+- **Docker.** `agent/Dockerfile`, `agent/Dockerfile.mock` и `agent/docker-compose.yml` ни разу не запускались: на машине автора нет Docker. Связка «мок + агент» проверена без контейнеров.
+- **Интеграция с реальным Go-бэкендом** (MCP Streamable HTTP, токены, SSE, отмена). Есть только мок `agent/tests/mock_mcp/server.py`. Совместимость `mcp==2.3.0` (Python) с Go SDK v1.8.0 не проверялась.
+- Отмена цикла при обрыве соединения есть только для SSE, для JSON-режима нет.
+
+## Что делать дальше (по важности для кейса)
+1. **Общий `docker-compose.yml` в корне** (agent, backend, frontend, БД, Redis) и сборка там, где есть Docker. Без запуска одной командой по README кейс даёт 0 баллов. Корневой README честно помечает это TODO.
+2. **Интеграция с Go-бэкендом**, как только он появится в репозитории. Согласовать `kind`/`args` отгула: в моке `create_leave`, живая модель выбрала `time_off` с полями `date`, `type`.
+3. **Поиск RAG:** стоп-слова или вес заголовка. Сейчас слово «стажёр» есть в шапке каждого фрагмента и перебивает смысл запроса; это закроет `xfail` в `agent/tests/test_questions.py` (случай `out-of-scope-salary`).
+4. Тестовые учётки, видео «от запроса до результата», презентация PDF — общие задачи команды.
+
+## Как развернуть на новом компьютере
+Нужны `git` и [`uv`](https://docs.astral.sh/uv/) (Python 3.12 подтянется сам).
+
+```bash
+git clone https://github.com/roosevelt-jobs/avito-ai-buddy.git
+cd avito-ai-buddy && git checkout feat/agent-p2   # или main после слияния PR
+cd agent
+uv sync
+cp .env.example .env
+```
+
+В `agent/.env` задать:
+```
+AGENT_SERVICE_TOKEN=<любая длинная случайная строка>
+LLM_PROVIDER=openai_compat
+LLM_BASE_URL=https://openrouter.ai/api/v1
+LLM_MODEL=anthropic/claude-haiku-5.5
+LLM_API_KEY=<ключ OpenRouter — получить у владельца, не хранить в git и не слать в чатах>
+# Только за корпоративным TLS-прокси (ошибка CERTIFICATE_VERIFY_FAILED):
+LLM_SYSTEM_CERTS=true
+```
+Без ключа можно работать на `LLM_PROVIDER=fake` (заготовленный демо-сценарий, без сети).
+
+Проверка по порядку:
+```bash
+uv run pytest                              # 169 passed, 1 xfailed, покрытие ≈ 99%
+uv run ruff check .
+uv run python -X utf8 scripts/llm_smoke.py # живая проверка LLM (платно, копейки)
+uv run python -X utf8 scripts/eval_scenarios.py 3   # оценка сценария «отгул» на живой модели
+```
+Запуск сервиса вручную — в [`README.md`](README.md) (мок MCP и агент в двух терминалах) или `docker compose up --build` из `agent/`, где есть Docker.
+
+## Договорённости
+- Ветка на задачу, PR в `main`, напрямую в `main` не пушить. Каждая фича — с тестами (нужно покрытие > 80%).
+- Секреты только в `.env` (в `.gitignore`), в репозитории — `.env.example` без значений.
+- Данные только синтетические; учебные материалы не выдавать за регламенты Авито (в ответах пометка «тестовые данные»).
+- Решения агента там, где контракт молчит, — `agent/CLAUDE.md`, раздел «Принятые решения агента». Вопросы к бэкендеру отложены: он отталкивается от наших решений.
+- Изменение поведения агента: сначала правка спеки в `specs/agent/`, затем тест, затем код.
+
+## Грабли окружения (Windows, корпоративная сеть)
+- `uv` на корпоративном прокси: добавлять `--system-certs` (`uv sync --system-certs`).
+- Python/httpx: `CERTIFICATE_VERIFY_FAILED` → `LLM_SYSTEM_CERTS=true` в `.env`.
+- `curl` на Windows: `--ssl-no-revoke`; кириллицу в теле слать из UTF-8 файла (`--data-binary @file.json`), не через `-d`.
+- `python -I` игнорирует `PYTHONIOENCODING`; для UTF-8 в stdout использовать `-X utf8`.
+- `pkill` и `gh` нет; процессы по порту останавливать через PowerShell (`Get-NetTCPConnection` → `Stop-Process`), PR открывать по ссылке `https://github.com/roosevelt-jobs/avito-ai-buddy/compare/main...feat/agent-p2?expand=1`.
+
+## Стоимость LLM
+`anthropic/claude-haiku-5.5` на OpenRouter: $0,10 за 1M входных и $0,50 за 1M выходных токенов. Один запрос стажёра ≈ $0,0007 (оценка); 1000 запросов ≈ $0,65.
