@@ -1,0 +1,78 @@
+# Тестовый набор вопросов стажёра к базе знаний (чек-лист из материалов кейса + синтетические документы).
+# Проверяет поиск с ACL: ожидаемый фрагмент входит в топ-3, запрещённые для роли фрагменты не попадают в выдачу.
+#   expect_any — достаточно одного из фрагментов;  forbid — префиксы id, которых быть не должно;
+#   known_gap  — известное ограничение поиска (тест xfail strict: когда исправим, он упадёт и напомнит убрать флаг).
+questions:
+  - id: week-one
+    role: intern
+    question: Что нужно сделать в первую неделю?
+    expect_any: [doc-onboarding#chunk-001, checklist-intern#chunk-001]
+  - id: leave
+    role: intern
+    question: Как оформить отгул?
+    expect_any: [doc-onboarding#chunk-002]
+  - id: standup-own-team
+    role: intern
+    team_id: t-3
+    question: Когда стендап в моей команде?
+    expect_any: [doc-team-3#chunk-001]
+  - id: standup-other-team
+    role: intern
+    team_id: t-7
+    question: Когда стендап в моей команде?
+    forbid: [doc-team-3]
+  - id: equator-prep
+    role: intern
+    question: Что такое экваторная встреча и как к ней подготовиться?
+    expect_any: [checklist-intern#chunk-009, checklist-intern#chunk-010]
+  - id: personal-data
+    role: intern
+    question: Где почитать про защиту персональных данных?
+    expect_any: [checklist-intern#chunk-007]
+  - id: avito-cli
+    role: intern
+    question: Как настроить avito-cli?
+    expect_any: [checklist-backend#chunk-011]
+  - id: books
+    role: intern
+    question: Какие книги прочитать после трёх месяцев?
+    expect_any: [checklist-backend#chunk-032]
+  - id: zbp
+    role: intern
+    question: Что такое Zero Bug Policy?
+    expect_any: [checklist-backend#chunk-005]
+  - id: practice
+    role: intern
+    question: Как закрыть практику и писать учебные работы?
+    expect_any: [checklist-intern#chunk-008]
+  - id: progress-tool
+    role: intern
+    question: Какой инструмент нужен для отслеживания моего прогресса?
+    expect_any: [checklist-intern#chunk-005]
+  - id: shatality
+    role: intern
+    question: Что такое Шаталити?
+    expect_any: [checklist-backend#chunk-027]
+  - id: graduation
+    role: intern
+    question: Как проходит выпускной?
+    expect_any: [checklist-intern#chunk-011]
+  # Доступ по ролям
+  - id: mentor-duties-intern
+    role: intern
+    question: Что должен сделать наставник перед экваторной встречей?
+    forbid: [checklist-mentor, doc-mentor-guide]
+  - id: mentor-duties-mentor
+    role: mentor
+    question: Что должен сделать наставник перед экваторной встречей?
+    expect_any: [checklist-mentor#chunk-003]
+  - id: mentor-guide-intern
+    role: intern
+    question: Что входит в руководство наставника, как проводить встречу один на один?
+    forbid: [checklist-mentor, doc-mentor-guide]
+  # Вопросы вне базы знаний: ответа в корпусе нет, выдача должна быть пустой
+  - id: out-of-scope-salary
+    role: intern
+    question: Какая зарплата у стажёра?
+    expect_empty: true
+    known_gap: "слово «стажёр» есть в шапке каждого фрагмента и перебивает смысл запроса; нужны стоп-слова или вес по заголовку"
