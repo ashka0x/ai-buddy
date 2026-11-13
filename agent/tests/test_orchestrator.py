@@ -294,3 +294,25 @@ async def test_budget_spent_before_mcp_call():
         make_request(), llm, FakeToolGateway(), settings(agent_budget_s=0.05, llm_timeout_s=1.0)
     )
     assert resp.error.code == "run_timeout"
+
+
+async def test_identity_keys_stripped_from_tool_args():
+    """AG-ACC-8: user_id/team_id от модели до backend не доходят, в карточке их нет."""
+    llm = FakeLLM(
+        [
+            FakeLLM.tool(
+                "prepare_action",
+                {
+                    "kind": "time_off",
+                    "user_id": "u-evil",
+                    "args": {"date": "2026-12-01", "team_id": "t-9", "days": [{"owner_id": "x", "n": 1}]},
+                },
+            ),
+            FakeLLM.text("Готово"),
+        ]
+    )
+    gw = FakeToolGateway({"prepare_action": PREPARED})
+    await run_agent(make_request(), llm, gw, settings())
+    assert gw.calls == [
+        ("prepare_action", {"kind": "time_off", "args": {"date": "2026-12-01", "days": [{"n": 1}]}})
+    ]

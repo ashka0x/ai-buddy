@@ -38,6 +38,18 @@ EMPTY_REPLY = "Не удалось сформировать ответ. Попр
 RETRYABLE = {"llm_timeout", "llm_unavailable"}
 
 
+# Идентификаторы пользователя определяет Go по run_token; от модели их не принимаем (AG-ACC-8).
+IDENTITY_KEYS = frozenset({"user_id", "team_id", "owner_id"})
+
+
+def _strip_identity(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _strip_identity(v) for k, v in value.items() if k not in IDENTITY_KEYS}
+    if isinstance(value, list):
+        return [_strip_identity(v) for v in value]
+    return value
+
+
 def _failure(
     request: ChatRequest, code: str, actions: list[Action], sources: list[Source] | None = None
 ) -> ChatResponse:
@@ -172,6 +184,7 @@ async def run_agent(
 
         messages.append(Message("assistant", resp.text or "", tool_calls=resp.tool_calls))
         for call in resp.tool_calls:
+            call = ToolCall(call.id, call.name, _strip_identity(call.args))
             if call.name == SEARCH_TOOL.name and kb is not None:
                 await notify("status", {"stage": "retrieving"})
                 result, found = _search(kb, request, call)
