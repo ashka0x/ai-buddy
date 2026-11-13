@@ -1,6 +1,6 @@
 # Спецификация: поиск по базе знаний (RAG)
 
-Код: `agent/app/rag/index.py`, данные `agent/app/rag/data/docs.json`, инструмент `search_knowledge` в `agent/app/orchestrator/loop.py`.
+Код: `agent/app/rag/index.py`, данные `agent/app/rag/data/*.json` (`docs.json` — синтетика, `checklist.json` — учебный чек-лист стажёра из материалов кейса, 47 пунктов; задачи наставника доступны только `mentor`/`admin`), инструмент `search_knowledge` в `agent/app/orchestrator/loop.py`.
 Политика доступа: `../backend-agent-decisions.md` §4.
 
 ## Цель

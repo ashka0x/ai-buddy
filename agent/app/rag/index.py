@@ -13,7 +13,7 @@ from app.schemas import Source, User
 
 ROLES = {"intern", "mentor", "admin"}
 VISIBILITIES = {"company", "team", "private"}
-DEFAULT_DOCS = Path(__file__).parent / "data" / "docs.json"
+DATA_DIR = Path(__file__).parent / "data"
 SNIPPET_LEN = 300
 
 
@@ -61,9 +61,12 @@ class KnowledgeBase:
         self._chunks = [(c, _tokens(c.title + " " + c.text)) for c in chunks if _acl_valid(c)]
 
     @classmethod
-    def from_file(cls, path: Path = DEFAULT_DOCS) -> "KnowledgeBase":
+    def from_file(cls, path: Path | None = None) -> "KnowledgeBase":
+        """Один файл или (по умолчанию) все *.json из app/rag/data."""
+        paths = [path] if path else sorted(DATA_DIR.glob("*.json"))
+        docs = [d for p in paths for d in json.loads(p.read_text(encoding="utf-8"))]
         chunks: list[Chunk] = []
-        for doc in json.loads(path.read_text(encoding="utf-8")):
+        for doc in docs:
             for n, text in enumerate(doc.get("chunks", []), start=1):
                 chunks.append(
                     Chunk(

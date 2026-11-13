@@ -68,8 +68,8 @@ def test_builtin_docs_respect_roles_and_teams():
         return {c.id for c in kb.search(u, q)}
 
     assert any(i.startswith("doc-onboarding#chunk-") for i in ids(user(), "оформить отгул"))
-    assert ids(user(), "обратная связь еженедельная") == set()  # руководство — для mentor
-    assert ids(user("mentor"), "обратная связь еженедельная") != set()
+    assert ids(user(), "еженедельная") == set()  # руководство — для mentor
+    assert ids(user("mentor"), "еженедельная") != set()
     assert ids(user(team="t-3"), "стендап ретроспектива") != set()
     assert ids(user(team="t-7"), "стендап ретроспектива") == set()
 
@@ -78,3 +78,27 @@ def test_source_snippet_is_truncated_and_marked_test_data():
     src = to_source(chunk(text="а" * 1000))
     assert len(src.snippet) <= 301 and src.is_test_data and src.id == "d#chunk-001"
     assert to_source(chunk(text="коротко")).snippet == "коротко"
+
+
+def test_checklist_loaded_and_answers_intern_questions():
+    kb = KnowledgeBase.from_file()
+    top = kb.search(user(), "как настроить avito-cli", k=1)
+    assert top and top[0].id.startswith("checklist-backend#") and "avito-cli" in top[0].text
+    assert top[0].is_test_data and "не регламент Авито" in top[0].text
+    assert any("Защита данных" in c.text for c in kb.search(user(), "защита персональных данных"))
+
+
+def test_checklist_mentor_tasks_hidden_from_intern():
+    kb = KnowledgeBase.from_file()
+    q = "проверь презентацию стажёра бриф для бадди"
+    assert not any(c.id.startswith("checklist-mentor#") for c in kb.search(user(), q, k=50))
+    assert any(c.id.startswith("checklist-mentor#") for c in kb.search(user("mentor"), q))
+
+
+def test_from_file_single_path(tmp_path):
+    f = tmp_path / "d.json"
+    f.write_text(
+        '[{"id":"x","title":"T","allowed_roles":["intern"],"visibility":"company","chunks":["отгул тест"]}]',
+        encoding="utf-8",
+    )
+    assert [c.id for c in KnowledgeBase.from_file(f).search(user(), "отгул")] == ["x#chunk-001"]
