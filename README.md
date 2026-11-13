@@ -58,3 +58,71 @@ curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \
 Ожидаемо: в ответе `actions[0].status = "needs_confirmation"`. Подробности — в [`agent/README.md`](agent/README.md).
 
 ### Docker Compose (только agent + мок backend)
+
+```bash
+cd agent
+docker compose up --build    # агент на http://localhost:8000, мок MCP — внутри сети compose
+```
+
+Без `.env` работает на `LLM_PROVIDER=fake` и dev-токене `AGENT_SERVICE_TOKEN=dev-service-token`; для Yandex AI Studio задайте переменные из `agent/.env.example`. Проверочный `curl` — как выше, с `Authorization: Bearer dev-service-token` и `run_token` = `dev-token`.
+
+**Не проверено:** Docker на машине автора не установлен, `docker compose` не запускался. Та же связка «мок + агент» проверена без контейнеров (ответ `needs_confirmation`). Общий compose для всех сервисов (Go-backend, frontend) появится позже.
+
+## Внешние API (LLM)
+
+| | |
+|---|---|
+| Сервис | Yandex AI Studio (OpenAI-совместимый Chat Completions API) |
+| Модель | `yandexgpt/latest` — нужна модель с tool calling (живым прогоном не проверено) |
+| Переменные окружения | `LLM_PROVIDER=openai_compat`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_FOLDER_ID`, `LLM_API_KEY` |
+| Пример конфига | `agent/.env.example` (без секретов) |
+
+Без ключа работает `LLM_PROVIDER=fake`: заготовленный демо-сценарий, без сети. Ключ хранится только в `.env`. Если провайдер не настроен, `/chat` отвечает 503.
+
+## Тестовые учётные записи
+
+TODO: появятся вместе с backend. Для проверки агента используется роль в теле запроса (`intern`, `mentor`, `admin`) и токен мока `dev-token`.
+
+Данные базы знаний (`agent/app/rag/data/`): синтетические документы и учебный чек-лист стажёра из материалов кейса. Фрагменты для наставника (`mentor`/`admin`) стажёру недоступны.
+
+## Порядок проверки
+
+1. Запустить агент и мок MCP (см. выше), `GET /health` → ок.
+2. **Действие с подтверждением:** запрос «request leave» от `intern` → `needs_confirmation`; повторный запрос с `confirmed_action_id` → `execute_action`.
+3. **Права:** отказ backend (в моке — действие `forbidden_kind`) → статус `denied` без карточки действия (покрыто автотестами); фрагменты RAG для `mentor` не попадают в ответ стажёру (`tests/test_rag.py`).
+4. **Знания:** вопрос о чек-листе («как настроить avito-cli», «защита персональных данных») → ответ с `sources` и пометкой тестовых данных.
+5. **Сбои:** без токена → 401, без LLM-провайдера → 503, неверный `Accept` → 406.
+6. **Потоковый ответ:** `Accept: text/event-stream` → события `status` → `action` → `final`.
+
+## Тесты и покрытие
+
+```bash
+cd agent
+uv run pytest          # 147 тестов; отчёт в терминале, htmlcov/index.html, coverage.xml
+uv run ruff check .
+```
+
+Считается только код `app/` (без тестов и зависимостей), порог сборки — 85%; сейчас ≈ 99%. Тесты не ходят в сеть (FakeLLM, мок MCP). Покрытие backend и frontend добавится по мере их появления.
+
+## Спецификации (SDD)
+
+- [`specs/agent-api.yaml`](specs/agent-api.yaml) — OpenAPI Go → Agent.
+- [`specs/agent-backend-contract.md`](specs/agent-backend-contract.md), [`specs/backend-agent-decisions.md`](specs/backend-agent-decisions.md) — контракт и принятые решения.
+- [`specs/agent/`](specs/agent/) — поведение агента: цикл, действия, RAG, доступ; у каждого требования указан покрывающий тест.
+
+## Ограничения прототипа
+
+- Поиск по базе знаний — пересечение слов, без векторов.
+- Интеграция агента с реальным Go-бэкендом не проверялась (только мок MCP).
+- Отмена цикла при обрыве соединения реализована для SSE, для JSON-режима нет.
+- Чувствительные персональные данные и финансовые операции вне скоупа.
+
+## Чек-лист сдачи
+
+- [x] Агент: код, тесты, покрытие > 80%, SDD-спеки, `.env.example`
+- [ ] Backend (Go), БД, авторизация, MCP-сервер
+- [ ] Frontend (чат, прогресс адаптации)
+- [ ] Mocks сервисов Авито
+- [ ] Общий `docker-compose.yml` для всех сервисов (для agent + мок есть в `agent/`, не проверен)
+- [ ] Тестовые учётки
+- [ ] Видео «от запроса до результата», презентация в PDF
