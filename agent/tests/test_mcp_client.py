@@ -123,3 +123,26 @@ def test_envelope_is_read_from_text_when_structured_missing():
     )
     res = parse_tool_result(True, body)
     assert res.code == "invalid_arguments" and res.details == [{"field": "args.x"}]
+
+
+def test_mock_accepts_configured_host_and_rejects_others():
+    # Мок за именем сервиса compose: Host=mock-backend:<порт> разрешён только явно (421 иначе).
+    import httpx2
+
+    from tests.mock_mcp.server import MockBackend, start_in_thread
+
+    for hosts, rejected in ((["mock-backend:8080"], False), (["other:1"], True)):
+        url, stop = start_in_thread(MockBackend(valid_tokens={"t"}), allowed_hosts=hosts)
+        try:
+            r = httpx2.post(
+                url,
+                json={},
+                headers={
+                    "Host": "mock-backend:8080",
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": "Bearer t",
+                },
+            )
+        finally:
+            stop()
+        assert (r.status_code == 421) is rejected

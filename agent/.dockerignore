@@ -6,4 +6,7 @@ htmlcov/
 coverage.xml
 .coverage
 .env
-tests/
+# тесты не нужны в образах, кроме мока MCP (Dockerfile.mock)
+tests/*
+!tests/__init__.py
+!tests/mock_mcp

@@ -2,7 +2,7 @@
 
 Прототип для хакатона Hack&Change 2026 (кейс Авито). Помощник отвечает стажёру на вопросы о команде и процессах, показывает этапы адаптации и **выполняет действия** через корпоративные сервисы (или их имитацию), например оформляет отгул, с подтверждением пользователя.
 
-> **Статус сборки.** В репозитории сейчас готов и проверен только сервис `agent/`. Backend (Go), frontend, mocks и `docker-compose.yml` ещё не добавлены, поэтому запуск «одной командой» пока невозможен. Разделы ниже, которые от них зависят, помечены **TODO**. Чек-лист для сдачи — в конце файла.
+> **Статус сборки.** Запуск одной командой работает для связки `agent` + мок backend: `docker compose up --build` из корня (проверено в контейнерах). Backend (Go), frontend и БД ещё не добавлены; разделы ниже, которые от них зависят, помечены **TODO**. Чек-лист для сдачи — в конце файла.
 
 ## Архитектура
 
@@ -57,16 +57,35 @@ curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \
 
 Ожидаемо: в ответе `actions[0].status = "needs_confirmation"`. Подробности — в [`agent/README.md`](agent/README.md).
 
-### Docker Compose (только agent + мок backend)
+### Docker Compose — запуск одной командой
+
+Нужен только Docker (Compose v2). Из корня репозитория:
 
 ```bash
-cd agent
-docker compose up --build    # агент на http://localhost:8000, мок MCP — внутри сети compose
+docker compose up --build    # агент: http://localhost:8000, мок MCP — внутри сети compose
 ```
 
-Без `.env` работает на `LLM_PROVIDER=fake` и dev-токене `AGENT_SERVICE_TOKEN=dev-service-token`; для OpenRouter задайте переменные из `agent/.env.example`. Проверочный `curl` — как выше, с `Authorization: Bearer dev-service-token` и `run_token` = `dev-token`.
+Без настройки работает демо-режим: `LLM_PROVIDER=fake`, `AGENT_SERVICE_TOKEN=dev-service-token`. Чтобы подключить реальную модель, скопируйте `.env.example` в `.env` и заполните переменные (см. «Внешние API»). Остановить: `docker compose down`.
 
-**Не проверено:** Docker на машине автора не установлен, `docker compose` не запускался. Та же связка «мок + агент» проверена без контейнеров (ответ `needs_confirmation`). Общий compose для всех сервисов (Go-backend, frontend) появится позже.
+Проверка (демо-токены: служебный `dev-service-token`, `run_token` мока `dev-token`):
+
+```bash
+curl -s localhost:8000/health
+# 1) черновик действия -> status needs_confirmation, id act-1
+curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer dev-service-token' -d '{
+  "request_id":"r-1","conversation_id":"c-1",
+  "user":{"id":"u-1","role":"intern","team_id":"t-3"},
+  "message":"request leave","execution_context":{"run_token":"dev-token"}}'
+# 2) подтверждение (в проде его фиксирует Go) -> execute_action -> status done
+curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer dev-service-token' -d '{
+  "request_id":"r-2","conversation_id":"c-1",
+  "user":{"id":"u-1","role":"intern","team_id":"t-3"},
+  "message":"","confirmed_action_id":"act-1","execution_context":{"run_token":"dev-token"}}'
+```
+
+Состояние мока хранится в памяти: после перезапуска контейнера `act-1` не существует. Сервис `mock-backend` наружу порт не публикует.
 
 ## Внешние API (LLM)
 
@@ -87,9 +106,9 @@ TODO: появятся вместе с backend. Для проверки аген
 
 ## Порядок проверки
 
-1. Запустить агент и мок MCP (см. выше), `GET /health` → ок.
-2. **Действие с подтверждением:** запрос «request leave» от `intern` → `needs_confirmation`; повторный запрос с `confirmed_action_id` → `execute_action`.
-3. **Права:** отказ backend (в моке — действие `forbidden_kind`) → статус `denied` без карточки действия (покрыто автотестами); фрагменты RAG для `mentor` не попадают в ответ стажёру (`tests/test_rag.py`).
+1. `docker compose up --build` (или ручной запуск выше), `GET /health` → ок.
+2. **Действие с подтверждением:** запрос «request leave» от `intern` → `needs_confirmation`; повторный запрос с `confirmed_action_id` → `execute_action`, карточка `done` (в демо-режиме `fake` оба шага проходят без ключа LLM).
+3. **Права:** отказ backend (в моке — действие `forbidden_kind`) → `permission_denied`, карточки действия нет (покрыто автотестами); фрагменты RAG для `mentor` не попадают в ответ стажёру (`tests/test_rag.py`).
 4. **Знания:** вопрос о чек-листе («как настроить avito-cli», «защита персональных данных») → ответ с `sources` и пометкой тестовых данных.
 5. **Сбои:** без токена → 401, без LLM-провайдера → 503, неверный `Accept` → 406.
 6. **Потоковый ответ:** `Accept: text/event-stream` → события `status` → `action` → `final`.
@@ -98,7 +117,7 @@ TODO: появятся вместе с backend. Для проверки аген
 
 ```bash
 cd agent
-uv run pytest          # 147 тестов; отчёт в терминале, htmlcov/index.html, coverage.xml
+uv run pytest          # 183 теста; отчёт в терминале, htmlcov/index.html, coverage.xml
 uv run ruff check .
 ```
 
@@ -123,6 +142,6 @@ uv run ruff check .
 - [ ] Backend (Go), БД, авторизация, MCP-сервер
 - [ ] Frontend (чат, прогресс адаптации)
 - [ ] Mocks сервисов Авито
-- [ ] Общий `docker-compose.yml` для всех сервисов (для agent + мок есть в `agent/`, не проверен)
+- [x] Корневой `docker-compose.yml`: agent + мок backend (проверен в контейнерах); backend, frontend, БД добавить в него же
 - [ ] Тестовые учётки
 - [ ] Видео «от запроса до результата», презентация в PDF

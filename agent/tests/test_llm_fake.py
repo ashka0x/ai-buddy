@@ -38,3 +38,20 @@ def test_factory_fake_and_unknown():
     assert isinstance(build_llm(Settings(llm_provider="fake")), FakeLLM)
     with pytest.raises(LLMNotConfigured):
         build_llm(Settings(llm_provider="openai"))
+
+
+async def test_demo_llm_runs_prepare_then_execute_flow():
+    from app.llm.base import Message
+
+    demo = FakeLLM.demo()
+    first = await demo.complete([Message("system", "роль"), Message("user", "отгул")], [])
+    assert first.tool_calls[0].name == "prepare_action"
+    tool_msg = Message("tool", "{}", tool_call_id="c")
+    done = await demo.complete([Message("system", "роль"), Message("user", "отгул"), tool_msg], [])
+    assert "Черновик" in done.text
+
+    sys_confirmed = "Пользователь подтвердил действие act-5. Исполни его"
+    run = await demo.complete([Message("system", sys_confirmed)], [])
+    assert run.tool_calls[0].name == "execute_action" and run.tool_calls[0].args == {"action_id": "act-5"}
+    final = await demo.complete([Message("system", sys_confirmed), tool_msg], [])
+    assert "отправлена" in final.text

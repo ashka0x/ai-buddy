@@ -13,6 +13,7 @@ from typing import Any
 
 import uvicorn
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
 from starlette.responses import JSONResponse
 
@@ -75,7 +76,7 @@ def _token(ctx: Context) -> str:
     return req.headers.get("authorization", "").removeprefix("Bearer ").strip() if req else ""
 
 
-def build_app(backend: MockBackend):
+def build_app(backend: MockBackend, allowed_hosts: list[str] | None = None):
     srv = MCPServer("mock-backend")
 
     @srv.tool()
@@ -131,7 +132,14 @@ def build_app(backend: MockBackend):
             return _error("action_not_found", "Действие не найдено.")
         return _envelope(True, _card(action_id, rec, "needs_confirmation"))
 
-    app = srv.streamable_http_app(stateless_http=True)
+    # Защита MCP SDK от DNS rebinding проверяет заголовок Host: в сети compose он «mock-backend:8080»,
+    # поэтому разрешённые адреса задаются явно (MOCK_ALLOWED_HOSTS), а защита остаётся включённой.
+    security = (
+        TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=allowed_hosts)
+        if allowed_hosts
+        else None
+    )
+    app = srv.streamable_http_app(stateless_http=True, transport_security=security)
     app.add_middleware(_BearerAuth, backend=backend)
     return app
 
@@ -142,10 +150,12 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def start_in_thread(backend: MockBackend, port: int | None = None):
+def start_in_thread(
+    backend: MockBackend, port: int | None = None, allowed_hosts: list[str] | None = None
+):
     """Поднимает мок в фоновом потоке. Возвращает (url, остановить)."""
     port = port or free_port()
-    server = uvicorn.Server(uvicorn.Config(build_app(backend), port=port, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(build_app(backend, allowed_hosts), port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     while not server.started:
@@ -161,8 +171,9 @@ def start_in_thread(backend: MockBackend, port: int | None = None):
 if __name__ == "__main__":
     # В Docker Compose: MOCK_HOST=0.0.0.0. Локально по умолчанию только localhost.
     be = MockBackend(valid_tokens={"dev-token"})
+    hosts = [h.strip() for h in os.environ.get("MOCK_ALLOWED_HOSTS", "").split(",") if h.strip()]
     uvicorn.run(
-        build_app(be),
+        build_app(be, hosts or None),
         host=os.environ.get("MOCK_HOST", "127.0.0.1"),
         port=int(os.environ.get("MOCK_PORT", "8080")),
     )
