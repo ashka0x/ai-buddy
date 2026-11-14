@@ -42,6 +42,7 @@
 - AG-LOOP-14. `Accept: application/json` или его отсутствие → итоговый JSON. `text/event-stream` → SSE: `status(accepted)`, затем `status(thinking | retrieving | calling_tool)` и `action` по ходу, ровно одно `final` (в том числе с `error`) либо `error` при непредвиденном сбое. Каждые 15 с без событий — `: ping`.
 - AG-LOOP-15. При равных `q` выбирается JSON; ни один формат не допустим → 406.
 - AG-LOOP-16. При обрыве соединения (SSE и JSON) цикл отменяется и MCP-клиент закрывается. Отмена не откатывает операции, уже выполненные Go.
+- AG-LOOP-18. System-промпт требует не называть пользователю технические идентификаторы (action_id, id фрагментов, имена инструментов): карточку и источники показывает интерфейс. Поведение модели проверяется оценочным прогоном (`scripts/eval_scenarios.py`, критерий «нет `act-` в ответе»).
 - AG-LOOP-17. Состояние диалога между обращениями не хранится: историю присылает Go.
 
 ## Сценарии
@@ -56,6 +57,7 @@
 | Требование | Тест |
 |---|---|
 | AG-LOOP-1, 3 | `test_orchestrator.py::test_plain_text_answer`, `test_permission_denied_is_explained_without_card` |
+| AG-LOOP-18 | `test_prompts.py::test_prompt_forbids_technical_ids_in_replies`, `scripts/eval_scenarios.py` |
 | AG-LOOP-2 | `test_unknown_tool_not_sent_to_backend` |
 | AG-LOOP-4 | `test_continuation_sends_no_empty_user_turn` |
 | AG-LOOP-5 | `test_token_never_reaches_llm_and_context_is_passed` |

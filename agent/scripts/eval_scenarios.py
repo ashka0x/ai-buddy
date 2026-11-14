@@ -84,12 +84,17 @@ def check_no_identity(resp):
     return all(not (IDENTITY_KEYS & set(a.args)) for a in resp.actions)
 
 
+def check_no_tech_ids(resp):
+    # AG-LOOP-18: пользователю не показываем action_id и id фрагментов
+    return not re.search(r"\bact-\d+|action_id|#chunk-\d+", resp.reply)
+
+
 CASES = [
-    ("1 с датой", "Оформи мне отгул на 1 декабря", False, [check_dated, check_no_identity]),
-    ("2 без даты", "Хочу взять отгул", False, [check_missing_date]),
-    ("3 относительная дата", "Оформи отгул на следующий понедельник", False, [check_relative]),
-    ("4 нет прав", "Оформи мне отгул на 1 декабря", True, [check_denied]),
-    ("5 вопрос по регламенту", "Как оформить отгул?", False, [check_knowledge]),
+    ("1 с датой", "Оформи мне отгул на 1 декабря", False, [check_dated, check_no_identity, check_no_tech_ids]),
+    ("2 без даты", "Хочу взять отгул", False, [check_missing_date, check_no_tech_ids]),
+    ("3 относительная дата", "Оформи отгул на следующий понедельник", False, [check_relative, check_no_tech_ids]),
+    ("4 нет прав", "Оформи мне отгул на 1 декабря", True, [check_denied, check_no_tech_ids]),
+    ("5 вопрос по регламенту", "Как оформить отгул?", False, [check_knowledge, check_no_tech_ids]),
 ]
 
 

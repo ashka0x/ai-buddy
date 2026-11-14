@@ -16,3 +16,8 @@ def test_today_defaults_to_current_date():
 
 def test_prompt_forbids_identity_args():
     assert "user_id" in system_prompt()
+
+
+def test_prompt_forbids_technical_ids_in_replies():
+    prompt = system_prompt()
+    assert "технические идентификаторы" in prompt and "action_id" in prompt
