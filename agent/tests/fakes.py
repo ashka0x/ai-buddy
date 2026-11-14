@@ -27,3 +27,25 @@ class FakeToolGateway:
         self.calls.append((name, args))
         self.timeouts.append(timeout_s)
         return self.results.get(name, ToolResult(ok=True, data={}))
+
+
+def card(action_id="act-1", status="needs_confirmation", kind="create_leave", **over) -> dict:
+    """structuredContent.action в формате контракта 1.0.1."""
+    base = {
+        "id": action_id,
+        "kind": kind,
+        "tool": "execute_action",
+        "args": {"date": "2026-12-01"},
+        "status": status,
+        "result": None,
+    }
+    return {**base, **over}
+
+
+def ok_action(**kw) -> ToolResult:
+    action = card(**kw)
+    return ToolResult(ok=True, data={"action": action}, action=action)
+
+
+def tool_error(code: str, message: str = "Ошибка", details=None, action=None) -> ToolResult:
+    return ToolResult(ok=False, code=code, message=message, details=details or [], action=action)

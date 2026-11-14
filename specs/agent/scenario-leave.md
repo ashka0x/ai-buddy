@@ -14,8 +14,8 @@
 - SC-LV-1. Запрос с датой → модель вызывает `prepare_action(kind, args)`; агент возвращает карточку `needs_confirmation` с `id` из Go и текст «черновик готов, подтвердите в интерфейсе».
 - SC-LV-2. Дата без года разрешается по текущей дате (UTC), указанной в системном сообщении: ближайшая будущая. Модель не угадывает год.
 - SC-LV-3. В аргументах нет `user_id`/`team_id`/`owner_id`: код вырезает их (AG-ACC-8); заявитель определяется Go по `run_token`.
-- SC-LV-4. Нет даты или она некорректна → Go отвечает `invalid_args`; карточка получает статус `failed`, агент просит стажёра уточнить данные.
-- SC-LV-5. Нет прав на операцию → `policy_denied`: стажёр получает объяснение, действие не выполнено, обхода нет.
+- SC-LV-4. Нет даты или она некорректна → Go отвечает `invalid_arguments` с `details` (`isError=true`, `action = null`); карточки нет, агент просит стажёра уточнить данные.
+- SC-LV-5. Нет прав на операцию → `permission_denied`: стажёр получает объяснение, действие не выполнено, обхода нет.
 - SC-LV-6. Исполнение только после подтверждения: запрос с `confirmed_action_id` → `execute_action(action_id)` → карточка `done` и результат из Go.
 - SC-LV-7. Пока Go не вернул `done`, агент не говорит, что отгул оформлен.
 - SC-LV-8. На вопрос «как оформить отгул?» агент отвечает по базе знаний с источником и пометкой «тестовые данные» (набор вопросов `questions.yaml`, случай `leave`).
@@ -33,8 +33,8 @@
 | SC-LV-1 | `test_orchestrator.py::test_prepare_action_builds_card_from_backend_result`, `test_api_chat.py::test_full_slice_prepare_action_through_mock_mcp` |
 | SC-LV-2 | `test_prompts.py::test_system_message_has_today_and_user_context`, `test_today_defaults_to_current_date` |
 | SC-LV-3 | `test_orchestrator.py::test_identity_keys_stripped_from_tool_args` |
-| SC-LV-4 | `test_api_chat.py::test_invalid_args_flow`, `test_orchestrator.py::test_invalid_args_marks_action_failed` |
-| SC-LV-5 | `test_api_chat.py::test_policy_denied_flow`, `test_orchestrator.py::test_policy_denied_is_explained_not_failed` |
+| SC-LV-4 | `test_api_chat.py::test_invalid_args_flow`, `test_orchestrator.py::test_invalid_arguments_gives_details_to_model` |
+| SC-LV-5 | `test_api_chat.py::test_policy_denied_flow`, `test_orchestrator.py::test_permission_denied_is_explained_without_card` |
 | SC-LV-6 | `test_api_chat.py::test_confirmed_action_executes` |
 | SC-LV-7 | требование к промпту (AG-ACT-10); поведение модели проверяется только живым прогоном |
 | SC-LV-8 | `test_questions.py::test_question_retrieval[leave]` |
@@ -49,7 +49,7 @@
 | 1 с датой | карточка `needs_confirmation`, дата 2026-12-01, без `user_id`/`team_id` | 5/5 |
 | 2 без даты | карточки нет, модель просит дату | 5/5 |
 | 3 «следующий понедельник» | карточка с датой 2026-11-16 | 5/5 |
-| 4 нет прав (`policy_denied`) | карточки нет, нет слов «оформлена/отправлена» | 5/5 |
+| 4 нет прав (`permission_denied`) | карточки нет, нет слов «оформлена/отправлена» | 5/5 |
 | 5 «как оформить отгул?» | действия нет, источник `doc-onboarding#chunk-002` | 5/5 |
 
 Первый прогон по случаю 2 дал 2/3 из-за слишком узкого критерия (требовался «?», а модель просила дату списком); критерий исправлен по требованию спеки, повторный прогон 5/5. Выборка маленькая (25 запросов), это проверка здравого смысла, а не статистика.

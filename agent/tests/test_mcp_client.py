@@ -19,20 +19,22 @@ async def test_prepare_action_ok_and_token_recorded(mcp_url, backend):
         res = await gw.call_tool(
             "prepare_action", {"kind": "create_leave", "args": {"date": "2026-12-01"}}
         )
-    assert res.ok and res.data["status"] == "needs_confirmation"
+    assert res.ok and res.action["status"] == "needs_confirmation"
+    assert res.action["kind"] == "create_leave" and res.action["tool"] == "execute_action"
     assert backend.calls[0]["token"] == TOKEN_A
 
 
 async def test_policy_denied(mcp_url):
     async with McpToolGateway(mcp_url, TOKEN_A) as gw:
         res = await gw.call_tool("prepare_action", {"kind": "forbidden_kind", "args": {}})
-    assert not res.ok and res.code == "policy_denied"
+    assert not res.ok and res.code == "permission_denied" and res.action is None
 
 
 async def test_invalid_args(mcp_url):
     async with McpToolGateway(mcp_url, TOKEN_A) as gw:
         res = await gw.call_tool("prepare_action", {"kind": "create_leave", "args": {}})
-    assert not res.ok and res.code == "invalid_args"
+    assert not res.ok and res.code == "invalid_arguments" and res.action is None
+    assert res.details[0]["field"] == "args.date"
 
 
 async def test_unknown_tool_is_reported_not_raised(mcp_url):
@@ -72,3 +74,52 @@ async def test_call_tool_transport_failure_is_mcp_error(mcp_url):
         gw._session.call_tool = boom
         res = await gw.call_tool("prepare_action", {})
     assert not res.ok and res.code == "mcp_error" and res.retryable
+
+
+async def test_envelope_execute_not_found_and_unknown_outcome(mcp_url, backend):
+    backend.actions["act-9"] = {"kind": "unknown_outcome_kind", "args": {}}
+    async with McpToolGateway(mcp_url, TOKEN_A) as gw:
+        missing = await gw.call_tool("execute_action", {"action_id": "nope"})
+        unknown = await gw.call_tool("execute_action", {"action_id": "act-9"})
+        got = await gw.call_tool("get_action", {"action_id": "act-9"})
+    assert missing.code == "action_not_found" and missing.action is None
+    assert unknown.code == "outcome_unknown" and unknown.action["status"] == "unknown"
+    assert got.ok and got.action["id"] == "act-9"
+
+
+def test_envelope_success_and_error_branches():
+    act = {"id": "a", "kind": "k", "tool": "execute_action", "args": {}, "status": "done"}
+    ok = parse_tool_result(False, "", {"ok": True, "action": act, "error": None})
+    assert ok.ok and ok.action == act
+    err = {"code": "permission_denied", "message": "m", "retryable": False, "details": []}
+    denied = parse_tool_result(True, "", {"ok": False, "action": None, "error": err})
+    assert (denied.ok, denied.code, denied.action, denied.details) == (
+        False,
+        "permission_denied",
+        None,
+        [],
+    )
+
+
+def test_envelope_isError_wins_and_broken_error_is_safe():
+    # isError=true при ok=true — не успех; error без полей не роняет разбор
+    res = parse_tool_result(True, "", {"ok": True, "action": None, "error": None})
+    assert not res.ok and res.code == "tool_error"
+    broken = parse_tool_result(True, "", {"ok": False, "action": "x", "error": "oops"})
+    assert broken.code == "tool_error" and broken.action is None and broken.details == []
+
+
+def test_envelope_is_read_from_text_when_structured_missing():
+    body = json.dumps(
+        {
+            "ok": False,
+            "action": None,
+            "error": {
+                "code": "invalid_arguments",
+                "message": "m",
+                "details": [{"field": "args.x"}],
+            },
+        }
+    )
+    res = parse_tool_result(True, body)
+    assert res.code == "invalid_arguments" and res.details == [{"field": "args.x"}]

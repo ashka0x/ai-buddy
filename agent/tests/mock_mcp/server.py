@@ -3,6 +3,7 @@
 Запуск вручную: `uv run python -m tests.mock_mcp.server` (порт 8080, токен `dev-token`).
 """
 
+import json
 import os
 import socket
 import threading
@@ -12,6 +13,7 @@ from typing import Any
 
 import uvicorn
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.types import CallToolResult, TextContent
 from starlette.responses import JSONResponse
 
 
@@ -22,8 +24,34 @@ class MockBackend:
     actions: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
-def _error(code: str, message: str, retryable: bool = False) -> dict[str, Any]:
-    return {"error": {"code": code, "message": message, "retryable": retryable}}
+def _envelope(
+    ok: bool,
+    action: dict[str, Any] | None = None,
+    error: dict[str, Any] | None = None,
+) -> CallToolResult:
+    """Оболочка результата как у Go: structuredContent {ok, action, error} + дубль в text."""
+    body = {"ok": ok, "action": action, "error": error}
+    return CallToolResult(
+        is_error=not ok,
+        structured_content=body,
+        content=[TextContent(type="text", text=json.dumps(body, ensure_ascii=False))],
+    )
+
+
+def _error(code: str, message: str, details: list | None = None, action: dict | None = None):
+    err = {"code": code, "message": message, "retryable": False, "details": details or []}
+    return _envelope(False, action=action, error=err)
+
+
+def _card(action_id: str, rec: dict[str, Any], status: str, result: dict | None = None) -> dict:
+    return {
+        "id": action_id,
+        "kind": rec["kind"],
+        "tool": "execute_action",
+        "args": rec["args"],
+        "status": status,
+        "result": result,
+    }
 
 
 class _BearerAuth:
@@ -51,33 +79,40 @@ def build_app(backend: MockBackend):
     srv = MCPServer("mock-backend")
 
     @srv.tool()
-    async def prepare_action(kind: str, args: dict, ctx: Context) -> dict[str, Any]:
-        """Подготовить действие (черновик). Вернёт action_id и needs_confirmation."""
+    async def prepare_action(kind: str, args: dict, ctx: Context) -> CallToolResult:
+        """Подготовить действие (черновик). Вернёт карточку со статусом needs_confirmation."""
         backend.calls.append(
             {"token": _token(ctx), "tool": "prepare_action", "args": args, "kind": kind}
         )
         if kind == "forbidden_kind":
-            return _error("policy_denied", "Операция недоступна для вашей роли")
+            return _error("permission_denied", "Недостаточно прав для этого действия.")
         if kind == "create_leave" and "date" not in args:
-            return _error("invalid_args", "Не указана дата отгула")
+            return _error(
+                "invalid_arguments",
+                "Проверь параметры действия.",
+                [{"field": "args.date", "code": "required", "message": "Укажи дату отгула."}],
+            )
         action_id = f"act-{len(backend.actions) + 1}"
         backend.actions[action_id] = {"kind": kind, "args": args}
-        return {"action_id": action_id, "status": "needs_confirmation", "kind": kind, "args": args}
+        return _envelope(True, _card(action_id, backend.actions[action_id], "needs_confirmation"))
 
     @srv.tool()
-    async def execute_action(action_id: str, ctx: Context) -> dict[str, Any]:
+    async def execute_action(action_id: str, ctx: Context) -> CallToolResult:
         """Исполнить подтверждённое действие по action_id."""
         backend.calls.append(
             {"token": _token(ctx), "tool": "execute_action", "args": {"action_id": action_id}}
         )
-        action = backend.actions.get(action_id)
-        if action is None:
-            return _error("invalid_args", f"Действие {action_id} не найдено")
-        return {
-            "action_id": action_id,
-            "status": "done",
-            "result": {"request_id": "req-101", "status": "pending"},
-        }
+        rec = backend.actions.get(action_id)
+        if rec is None:
+            return _error("action_not_found", "Действие не найдено.")
+        if rec["kind"] == "unknown_outcome_kind":
+            return _error(
+                "outcome_unknown",
+                "Исход неизвестен.",
+                action=_card(action_id, rec, "unknown"),
+            )
+        result = {"request_id": "req-101", "status": "pending"}
+        return _envelope(True, _card(action_id, rec, "done", result))
 
     @srv.tool()
     async def get_current_user(ctx: Context) -> dict[str, Any]:
@@ -86,15 +121,15 @@ def build_app(backend: MockBackend):
         return {"id": "u-1", "role": "intern", "team_id": "t-3"}
 
     @srv.tool()
-    async def get_action(action_id: str, ctx: Context) -> dict[str, Any]:
+    async def get_action(action_id: str, ctx: Context) -> CallToolResult:
         """Состояние действия владельца."""
         backend.calls.append(
             {"token": _token(ctx), "tool": "get_action", "args": {"action_id": action_id}}
         )
-        action = backend.actions.get(action_id)
-        if action is None:
-            return _error("invalid_args", f"Действие {action_id} не найдено")
-        return {"action_id": action_id, "status": "needs_confirmation", "kind": action["kind"]}
+        rec = backend.actions.get(action_id)
+        if rec is None:
+            return _error("action_not_found", "Действие не найдено.")
+        return _envelope(True, _card(action_id, rec, "needs_confirmation"))
 
     app = srv.streamable_http_app(stateless_http=True)
     app.add_middleware(_BearerAuth, backend=backend)

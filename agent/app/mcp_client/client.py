@@ -1,5 +1,4 @@
 import asyncio
-import json
 import logging
 from contextlib import AsyncExitStack
 from typing import Any
@@ -79,9 +78,6 @@ class McpToolGateway:
                 message=f"Сбой вызова инструмента: {type(exc).__name__}",
                 retryable=True,
             )
-        structured = res.structured_content
-        if isinstance(structured, dict) and structured:
-            # Структурированный ответ надёжнее разбора текста; оборачиваем в тот же формат.
-            return parse_tool_result(res.is_error, json.dumps(structured))
         text = "".join(getattr(c, "text", "") for c in res.content)
-        return parse_tool_result(res.is_error, text)
+        # Структурированный ответ надёжнее текста: Go дублирует в text тот же JSON.
+        return parse_tool_result(res.is_error, text, res.structured_content)

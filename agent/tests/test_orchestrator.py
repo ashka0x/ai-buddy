@@ -8,17 +8,9 @@ from app.llm.fake import FakeLLM
 from app.mcp_client.base import ToolResult
 from app.orchestrator.loop import run_agent
 from app.schemas import ChatRequest
-from tests.fakes import FakeToolGateway
+from tests.fakes import FakeToolGateway, card, ok_action, tool_error
 
-PREPARED = ToolResult(
-    ok=True,
-    data={
-        "action_id": "act-1",
-        "status": "needs_confirmation",
-        "kind": "create_leave",
-        "args": {"date": "2026-12-01"},
-    },
-)
+PREPARED = ok_action()
 
 
 def make_request(**over) -> ChatRequest:
@@ -56,30 +48,33 @@ async def test_prepare_action_builds_card_from_backend_result():
         make_request(), llm, FakeToolGateway({"prepare_action": PREPARED}), settings()
     )
     assert resp.reply == "Подтвердите"
-    assert [(a.id, a.tool, a.status) for a in resp.actions] == [
-        ("act-1", "create_leave", "needs_confirmation")
+    assert [(a.id, a.kind, a.tool, a.status) for a in resp.actions] == [
+        ("act-1", "create_leave", "execute_action", "needs_confirmation")
     ]
     assert resp.actions[0].args == {"date": "2026-12-01"}
 
 
-async def test_policy_denied_is_explained_not_failed():
-    denied = ToolResult(ok=False, code="policy_denied", message="Нет прав")
+async def test_permission_denied_is_explained_without_card():
+    denied = tool_error("permission_denied", "Недостаточно прав для этого действия.")
     llm = FakeLLM([FakeLLM.tool("prepare_action"), FakeLLM.text("У вас нет прав")])
     resp = await run_agent(
         make_request(), llm, FakeToolGateway({"prepare_action": denied}), settings()
     )
-    assert resp.actions == []  # у Go нет action_id -> карточку не выдумываем
+    assert resp.actions == []  # у Go нет action -> карточку не выдумываем
     assert resp.reply == "У вас нет прав" and resp.error is None
-    assert "policy_denied" in llm.calls[1][-1].content  # модель увидела отказ
+    assert "permission_denied" in llm.calls[1][-1].content  # модель увидела отказ
 
 
-async def test_invalid_args_marks_action_failed():
-    bad = ToolResult(ok=False, code="invalid_args", message="Нет даты")
+async def test_invalid_arguments_gives_details_to_model():
+    details = [{"field": "args.date", "code": "required", "message": "Укажи дату отгула."}]
+    bad = tool_error("invalid_arguments", "Проверь параметры действия.", details)
     llm = FakeLLM([FakeLLM.tool("prepare_action"), FakeLLM.text("Укажите дату")])
     resp = await run_agent(
         make_request(), llm, FakeToolGateway({"prepare_action": bad}), settings()
     )
     assert resp.actions == [] and resp.reply == "Укажите дату"
+    tool_msg = llm.calls[1][-1].content
+    assert "invalid_arguments" in tool_msg and "args.date" in tool_msg
 
 
 async def test_unknown_tool_not_sent_to_backend():
@@ -91,9 +86,7 @@ async def test_unknown_tool_not_sent_to_backend():
 
 
 async def test_execute_and_generic_tool_mapping():
-    done = ToolResult(
-        ok=True, data={"action_id": "act-1", "status": "done", "result": {"request_id": "req-1"}}
-    )
+    done = ok_action(status="done", result={"request_id": "req-1"})
     profile = ToolResult(ok=True, data={"name": "Тест"})
     llm = FakeLLM(
         [
@@ -114,7 +107,7 @@ async def test_execute_and_generic_tool_mapping():
 
 @pytest.mark.parametrize("status", ["running", "unknown", "done"])
 async def test_execute_status_passthrough(status):
-    res = ToolResult(ok=True, data={"action_id": "act-1", "status": status})
+    res = ok_action(status=status)
     llm = FakeLLM([FakeLLM.tool("execute_action", {"action_id": "act-1"}), FakeLLM.text("ok")])
     resp = await run_agent(
         make_request(confirmed_action_id="act-1"),
@@ -130,7 +123,7 @@ async def test_execute_status_passthrough(status):
 
 
 async def test_unexpected_backend_status_becomes_unknown():
-    res = ToolResult(ok=True, data={"action_id": "act-1", "status": "weird"})
+    res = ok_action(status="weird")
     llm = FakeLLM([FakeLLM.tool("execute_action", {"action_id": "act-1"}), FakeLLM.text("ok")])
     resp = await run_agent(
         make_request(confirmed_action_id="act-1"),
@@ -143,34 +136,57 @@ async def test_unexpected_backend_status_becomes_unknown():
 
 async def test_execute_transport_failure_is_unknown_and_not_retried():
     lost = ToolResult(ok=False, code="mcp_error", message="timeout", retryable=True)
-    gw = FakeToolGateway({"execute_action": lost})
+    gw = FakeToolGateway({"prepare_action": PREPARED, "execute_action": lost})
     llm = FakeLLM(
         [
-            FakeLLM.tool("execute_action", {"action_id": "act-1"}),
+            FakeLLM.tool("prepare_action", {"kind": "create_leave", "args": {}}, "c1"),
+            FakeLLM.tool("execute_action", {"action_id": "act-1"}, "c2"),
             FakeLLM.text("не должно вызваться"),
         ]
     )
     resp = await run_agent(make_request(confirmed_action_id="act-1"), llm, gw, settings())
     assert resp.error.code == "tool_outcome_unknown" and resp.error.retryable is False
+    # kind известен из карточки этого обращения -> карточка unknown без выдуманных полей
+    assert [(a.id, a.kind, a.status) for a in resp.actions] == [
+        ("act-1", "create_leave", "unknown")
+    ]
+    assert [c[0] for c in gw.calls] == ["prepare_action", "execute_action"] and len(llm.calls) == 2
+
+
+async def test_transport_failure_without_known_kind_has_no_card():
+    lost = ToolResult(ok=False, code="mcp_error", message="timeout", retryable=True)
+    gw = FakeToolGateway({"execute_action": lost})
+    llm = FakeLLM([FakeLLM.tool("execute_action", {"action_id": "act-1"}), FakeLLM.text("x")])
+    resp = await run_agent(make_request(confirmed_action_id="act-1"), llm, gw, settings())
+    assert resp.error.code == "tool_outcome_unknown" and resp.actions == []  # kind не придумываем
+    assert len(gw.calls) == 1 and len(llm.calls) == 1
+
+
+async def test_outcome_unknown_keeps_card_and_stops():
+    err = tool_error("outcome_unknown", "Исход неизвестен.", action=card(status="unknown"))
+    gw = FakeToolGateway({"execute_action": err})
+    llm = FakeLLM([FakeLLM.tool("execute_action", {"action_id": "act-1"}), FakeLLM.text("x")])
+    resp = await run_agent(make_request(confirmed_action_id="act-1"), llm, gw, settings())
+    assert resp.error.code == "tool_outcome_unknown"
     assert [(a.id, a.status) for a in resp.actions] == [("act-1", "unknown")]
-    assert len(gw.calls) == 1 and len(llm.calls) == 1  # ни повторного execute, ни ответа модели
+    assert len(gw.calls) == 1 and len(llm.calls) == 1
 
 
-async def test_execute_denied_keeps_go_action_id():
-    denied = ToolResult(ok=False, code="policy_denied", message="Нет прав")
-    llm = FakeLLM([FakeLLM.tool("execute_action", {"action_id": "act-7"}), FakeLLM.text("Отказ")])
+async def test_execute_error_with_action_keeps_go_card():
+    err = tool_error("invalid_action_state", "Состояние не позволяет", action=card(status="failed"))
+    llm = FakeLLM([FakeLLM.tool("execute_action", {"action_id": "act-1"}), FakeLLM.text("Отказ")])
     resp = await run_agent(
-        make_request(confirmed_action_id="act-7"),
+        make_request(confirmed_action_id="act-1"),
         llm,
-        FakeToolGateway({"execute_action": denied}),
+        FakeToolGateway({"execute_action": err}),
         settings(),
     )
-    assert [(a.id, a.status) for a in resp.actions] == [("act-7", "denied")]
+    assert [(a.id, a.kind, a.status) for a in resp.actions] == [("act-1", "create_leave", "failed")]
 
 
 async def test_execute_error_without_action_id_has_no_card():
-    bad = ToolResult(ok=False, code="invalid_args", message="x")
-    llm = FakeLLM([FakeLLM.tool("execute_action", {}), FakeLLM.text("Ошибка")])
+    bad = tool_error("action_not_found", "Действие не найдено.")
+    llm = FakeLLM([FakeLLM.tool("execute_action", {"action_id": "act-1"}), FakeLLM.text("Ошибка")])
     resp = await run_agent(
         make_request(confirmed_action_id="act-1"),
         llm,
@@ -180,13 +196,27 @@ async def test_execute_error_without_action_id_has_no_card():
     assert resp.actions == []
 
 
-async def test_prepare_success_without_action_id_has_no_card():
-    res = ToolResult(ok=True, data={"status": "needs_confirmation"})
+@pytest.mark.parametrize("raw", [card(id=""), card(kind=""), {"status": "done"}])
+async def test_prepare_success_without_action_id_has_no_card(raw):
+    res = ToolResult(ok=True, data={"action": raw}, action=raw)
     llm = FakeLLM([FakeLLM.tool("prepare_action", {"kind": "k"}), FakeLLM.text("ok")])
     resp = await run_agent(
         make_request(), llm, FakeToolGateway({"prepare_action": res}), settings()
     )
     assert resp.actions == []
+
+
+async def test_card_with_same_id_is_replaced():
+    gw = FakeToolGateway({"prepare_action": PREPARED, "execute_action": ok_action(status="done")})
+    llm = FakeLLM(
+        [
+            FakeLLM.tool("prepare_action", {"kind": "create_leave"}, "c1"),
+            FakeLLM.tool("execute_action", {"action_id": "act-1"}, "c2"),
+            FakeLLM.text("ok"),
+        ]
+    )
+    resp = await run_agent(make_request(confirmed_action_id="act-1"), llm, gw, settings())
+    assert [(a.id, a.status) for a in resp.actions] == [("act-1", "done")]
 
 
 async def test_empty_model_reply_gets_fallback():
@@ -305,7 +335,11 @@ async def test_identity_keys_stripped_from_tool_args():
                 {
                     "kind": "time_off",
                     "user_id": "u-evil",
-                    "args": {"date": "2026-12-01", "team_id": "t-9", "days": [{"owner_id": "x", "n": 1}]},
+                    "args": {
+                        "date": "2026-12-01",
+                        "team_id": "t-9",
+                        "days": [{"owner_id": "x", "n": 1}],
+                    },
                 },
             ),
             FakeLLM.text("Готово"),

@@ -20,7 +20,8 @@ def test_full_slice_prepare_action_through_mock_mcp(make_client, backend):
     body = resp.json()
     assert resp.status_code == 200 and body["error"] is None
     assert body["actions"][0]["status"] == "needs_confirmation"
-    assert body["actions"][0]["id"] == "act-1" and body["actions"][0]["tool"] == "create_leave"
+    assert body["actions"][0]["id"] == "act-1" and body["actions"][0]["kind"] == "create_leave"
+    assert body["actions"][0]["tool"] == "execute_action"
     assert "тестовые данные" in body["reply"]
     assert backend.calls[0]["token"] == TOKEN_A
     assert TOKEN_A not in resp.text

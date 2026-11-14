@@ -64,7 +64,7 @@ agent/
 
 ## Принятые решения агента (бэкенд опирается на них; вопросы к бэкендеру отложены)
 - Карточка действия строится только из ответа Go (`action_id`, `kind`, `args`, `status`). Если Go отказал на `prepare_action` и `action_id` не вернул — карточки нет, причину объясняет текст ответа.
-- Отказ/ошибка Go в MCP: `{"error": {"code", "message", "retryable"}}` в structured content либо `isError`; `policy_denied` → статус `denied`, остальное → `failed`.
+- Результат действий в MCP — `structuredContent = {ok, action, error}` (контракт 1.0.1): карточка = `action` как есть, ветвление по `error.code`, нет `action` — нет карточки (см. `specs/agent/agent-actions.md`).
 - `execute_action` вызывается только с `action_id == confirmed_action_id`; иначе вызов блокируется в коде, до backend не доходит.
 - Сбой связи при `execute_action` → `unknown` + `tool_outcome_unknown` (retryable=false), повторов нет.
 - Лимиты: 5 вызовов LLM, 8 MCP `tools/call`, 120 с на обращение, MCP-вызов ограничен остатком бюджета; превышение → `step_limit` / `run_timeout`.

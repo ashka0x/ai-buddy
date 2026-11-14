@@ -12,9 +12,13 @@ class McpConnectionError(Exception):
 class ToolResult:
     ok: bool
     data: dict[str, Any] = field(default_factory=dict)
-    code: str | None = None  # policy_denied | invalid_args | unknown_tool | mcp_error | ...
+    code: str | None = (
+        None  # permission_denied | invalid_arguments | outcome_unknown | unknown_tool | mcp_error | ...
+    )
     message: str = ""
     retryable: bool = False
+    action: dict[str, Any] | None = None  # structuredContent.action как есть (контракт 1.0.1)
+    details: list[Any] = field(default_factory=list)  # error.details (field/code/message)
 
 
 class ToolGateway(Protocol):

@@ -1,7 +1,9 @@
 """Разбор результата MCP-инструмента.
 
-Соглашение (предложение, согласовать с backend): успех — JSON-объект в text-content;
-отказ — {"error": {"code": ..., "message": ..., "retryable": bool}} либо is_error=True.
+Действия (`prepare_action`, `execute_action`, `get_action`): `structuredContent = {ok, action, error}`
+(specs/backend-agent-decisions.md §5). Код ветвится по `ok` и `error.code`, текст не разбирает.
+Прочие инструменты без такой оболочки: JSON-объект в text-content, ошибка — `isError`
+или `{"error": {...}}`.
 """
 
 import json
@@ -9,15 +11,40 @@ from typing import Any
 
 from app.mcp_client.base import ToolResult
 
-DENIED_CODES = {"policy_denied"}
+
+def _is_envelope(payload: Any) -> bool:
+    return isinstance(payload, dict) and isinstance(payload.get("ok"), bool)
 
 
-def parse_tool_result(is_error: bool, text: str) -> ToolResult:
-    try:
-        payload: Any = json.loads(text)
-    except (json.JSONDecodeError, TypeError):
-        payload = None
+def _parse_envelope(payload: dict[str, Any], is_error: bool) -> ToolResult:
+    action = payload.get("action") if isinstance(payload.get("action"), dict) else None
+    if payload["ok"] and not is_error:
+        return ToolResult(ok=True, data={"action": action} if action else {}, action=action)
+    err = payload.get("error")
+    err = err if isinstance(err, dict) else {}
+    details = err.get("details")
+    return ToolResult(
+        ok=False,
+        code=str(err.get("code") or "tool_error"),
+        message=str(err.get("message") or "Ошибка инструмента"),
+        retryable=bool(err.get("retryable", False)),
+        action=action,
+        details=details if isinstance(details, list) else [],
+    )
 
+
+def parse_tool_result(
+    is_error: bool, text: str, structured: dict[str, Any] | None = None
+) -> ToolResult:
+    payload: Any = structured if isinstance(structured, dict) and structured else None
+    if payload is None:
+        try:
+            payload = json.loads(text)
+        except (json.JSONDecodeError, TypeError):
+            payload = None
+
+    if _is_envelope(payload):
+        return _parse_envelope(payload, is_error)
     if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
         err = payload["error"]
         return ToolResult(

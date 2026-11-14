@@ -47,7 +47,7 @@
 ## Сценарии
 1. *Обычный вопрос.* LLM отвечает текстом без инструментов → `reply`, `actions: []`, `error: null`.
 2. *Вопрос по базе знаний.* LLM вызывает `search_knowledge` → фрагменты (только разрешённые) → ответ; `sources` заполнены (agent-rag).
-3. *Отказ backend.* `prepare_action` вернул `policy_denied` → модель получает отказ и объясняет его; `error` пусто (отказ — не сбой агента).
+3. *Отказ backend.* `prepare_action` вернул `permission_denied` (`isError=true`, `action = null`) → модель получает отказ и объясняет его; `error` пусто (отказ — не сбой агента).
 4. *Зависла LLM.* Вызов превысил 30 с → `llm_timeout`, `retryable: true`, `reply` с просьбой повторить.
 5. *Бесконечные вызовы инструментов.* После 5-го вызова LLM или 8-го MCP → `step_limit`, известные карточки сохранены.
 6. *MCP недоступен.* Не удалось подключиться или получить `tools/list` → `tool_error`, `actions: []`.
@@ -55,7 +55,7 @@
 ## Критерии приёмки и тесты
 | Требование | Тест |
 |---|---|
-| AG-LOOP-1, 3 | `test_orchestrator.py::test_plain_text_answer`, `test_policy_denied_is_explained_not_failed` |
+| AG-LOOP-1, 3 | `test_orchestrator.py::test_plain_text_answer`, `test_permission_denied_is_explained_without_card` |
 | AG-LOOP-2 | `test_unknown_tool_not_sent_to_backend` |
 | AG-LOOP-4 | `test_continuation_sends_no_empty_user_turn` |
 | AG-LOOP-5 | `test_token_never_reaches_llm_and_context_is_passed` |

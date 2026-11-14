@@ -63,51 +63,50 @@ def _failure(
     )
 
 
+OUTCOME_UNKNOWN_CODES = {"mcp_error", "outcome_unknown"}
 _STATUSES = {"needs_confirmation", "running", "done", "denied", "failed", "unknown"}
 
 
-def _to_action(call: ToolCall, result: ToolResult) -> Action | None:
-    """Карточку действия строит код по ответу backend, а не модель.
+def _to_action(call: ToolCall, result: ToolResult, known_kinds: dict[str, str]) -> Action | None:
+    """Карточка — это structuredContent.action от Go, перенесённый без изменений.
 
-    ID действия принадлежит Go: если его нет (отказ на prepare_action), карточки нет —
+    ID и kind принадлежат Go: нет action (отказ, неверные аргументы, чужой ID) — карточки нет,
     агент ничего не придумывает, причину объясняет текст ответа.
     """
     if call.name not in ("prepare_action", "execute_action"):
         return None
-    data = result.data
-    if not result.ok:
-        action_id = call.args.get("action_id") if call.name == "execute_action" else None
-        if not isinstance(action_id, str) or not action_id:
+    raw = result.action
+    if isinstance(raw, dict):
+        action_id, kind = raw.get("id"), raw.get("kind")
+        if not (isinstance(action_id, str) and action_id and isinstance(kind, str) and kind):
             return None
-        if result.code == "mcp_error":
-            # Запрос мог дойти до Go и выполниться: исход неизвестен, а не «failed».
-            status = "unknown"
-        else:
-            status = "denied" if result.code == "policy_denied" else "failed"
+        status = raw.get("status")
+        res = raw.get("result")
         return Action(
             id=action_id,
-            tool="execute_action",
-            status=status,
-            result={"code": result.code, "message": result.message},
+            kind=kind,
+            args=raw.get("args") if isinstance(raw.get("args"), dict) else {},
+            status=status if status in _STATUSES else "unknown",
+            result=res if isinstance(res, dict) else None,
         )
-    action_id = data.get("action_id") or call.args.get("action_id")
-    if not isinstance(action_id, str) or not action_id:
-        return None
-    status = data.get("status")
-    if status not in _STATUSES:
-        status = "unknown"
-    kind = data.get("kind") or call.args.get("kind") or call.name
-    return Action(
-        id=action_id,
-        tool=str(kind),
-        args=data.get("args") or {},
-        status=status,
-        result=data.get("result"),
-    )
+    if call.name == "execute_action" and not result.ok and result.code == "mcp_error":
+        # Запрос мог дойти до Go и выполниться: исход неизвестен. kind берём только из
+        # карточки этого же обращения — выдумывать его нельзя.
+        action_id = call.args.get("action_id")
+        kind = known_kinds.get(action_id) if isinstance(action_id, str) else None
+        if kind:
+            return Action(id=action_id, kind=kind, status="unknown")
+    return None
 
 
 def _tool_message(call: ToolCall, result: ToolResult) -> Message:
-    body = result.data if result.ok else {"error": {"code": result.code, "message": result.message}}
+    if result.ok:
+        body = result.data
+    else:
+        error: dict[str, Any] = {"code": result.code, "message": result.message}
+        if result.details:
+            error["details"] = result.details
+        body = {"error": error}
     return Message(role="tool", content=json.dumps(body, ensure_ascii=False), tool_call_id=call.id)
 
 
@@ -212,12 +211,24 @@ async def run_agent(
                 result = await gateway.call_tool(
                     call.name, call.args, min(settings.mcp_timeout_s, remaining)
                 )
-            action = None if result.code == "not_confirmed" else _to_action(call, result)
+            action = (
+                None
+                if result.code == "not_confirmed"
+                else _to_action(call, result, {a.id: a.kind for a in actions})
+            )
             if action is not None:
-                actions.append(action)
+                for i, old in enumerate(actions):
+                    if old.id == action.id:  # новое состояние того же действия заменяет карточку
+                        actions[i] = action
+                        break
+                else:
+                    actions.append(action)
                 await notify("action", {"action": action.model_dump(mode="json")})
             messages.append(_tool_message(call, result))
-            if call.name == "execute_action" and action and action.status == "unknown":
+            outcome_unknown = (action is not None and action.status == "unknown") or (
+                not result.ok and result.code in OUTCOME_UNKNOWN_CODES
+            )
+            if call.name == "execute_action" and outcome_unknown:
                 # Исход неизвестен: повторный execute запрещён, модель не зовём.
                 return _failure(request, "tool_outcome_unknown", actions, list(sources.values()))
 

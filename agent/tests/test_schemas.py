@@ -47,7 +47,7 @@ def test_response_defaults():
 def test_action_accepts_contract_statuses(status):
     from app.schemas import Action
 
-    assert Action(id="a", tool="k", status=status).status == status
+    assert Action(id="a", kind="k", status=status).status == status
 
 
 def test_response_rejects_empty_reply():

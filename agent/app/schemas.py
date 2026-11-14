@@ -51,7 +51,8 @@ class ChatRequest(BaseModel):
 
 class Action(BaseModel):
     id: str
-    tool: str
+    tool: Literal["execute_action"] = "execute_action"  # инструмент исполнения, не бизнес-операция
+    kind: str  # бизнес-операция из реестра Go
     args: dict[str, Any] = Field(default_factory=dict)
     status: ActionStatus
     result: dict[str, Any] | None = None

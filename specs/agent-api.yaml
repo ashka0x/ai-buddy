@@ -1,10 +1,10 @@
 openapi: 3.0.3
 info:
   title: AI-buddy Agent API
-  version: 1.0.0
+  version: 1.0.1
   description: |
     Внутренний контракт Go Backend -> Python Agent, зафиксированный backend-разработчиком.
-    Версия документа 1.0.0; версия сообщений в JSON — строка "1".
+    Версия документа 1.0.1; версия сообщений в JSON — строка "1".
     Это не frontend API и не описание MCP-инструментов.
 
     Python управляет RAG и агентным циклом. Go владеет пользователями,
@@ -143,7 +143,8 @@ paths:
                     reply: Черновик готов. Проверь параметры и подтверди действие.
                     actions:
                       - id: action-demo-001
-                        tool: demo_action
+                        tool: execute_action
+                        kind: demo_action
                         args:
                           description: Синтетический пример действия
                         status: needs_confirmation
@@ -363,6 +364,9 @@ components:
           description: Итоговый текст для пользователя, в том числе при контролируемой ошибке.
         actions:
           type: array
+          description: |
+            Только сохранённые Go действия с реальным id. Отклонённый
+            prepare_action без action_id не создаёт карточку или SSE action.
           items:
             $ref: '#/components/schemas/Action'
         sources:
@@ -377,19 +381,29 @@ components:
         Отражение результата MCP, а не распоряжение выполнить операцию.
         Go сверяет карточку с сохранённым действием. Для actions.id
         используется стабильный action_id из Go; агент не придумывает ID.
+        kind — бизнес-операция, tool — инструмент её исполнения execute_action.
+        Поля копируются из structuredContent.action результата MCP.
         Сценарные схемы args/result будут описаны в контрактах инструментов.
-      required: [id, tool, args, status, result]
+      required: [id, tool, kind, args, status, result]
       properties:
         id:
           type: string
           minLength: 1
         tool:
           type: string
+          enum: [execute_action]
+          description: Инструмент исполнения; needs_confirmation не означает его вызов.
+        kind:
+          type: string
           minLength: 1
+          description: Тип бизнес-операции из реестра Go, например demo_action в тесте.
         args:
           type: object
           additionalProperties: true
-          description: Только параметры, разрешённые для показа пользователю.
+          description: |
+            Нормализованные Go параметры, разрешённые для показа пользователю.
+            Секреты и служебные поля не возвращаются; полный набор для
+            исполнения хранится в Go. Агент не восстанавливает args из промпта.
         status:
           type: string
           enum: [needs_confirmation, running, done, denied, failed, unknown]
