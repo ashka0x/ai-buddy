@@ -41,3 +41,20 @@ services:
       timeout: 3s
       retries: 5
     restart: unless-stopped
+
+  # --- Go-backend (добавить, когда появится backend/) -------------------------------------
+  # 1. Раскомментировать сервис, указать порт и healthcheck.
+  # 2. У сервиса agent заменить BACKEND_MCP_URL на http://backend:8081/mcp и
+  #    depends_on: mock-backend -> backend; сервис mock-backend удалить.
+  # 3. AGENT_SERVICE_TOKEN — один и тот же секрет у backend и agent (Go -> Python, Bearer).
+  #
+  # backend:
+  #   build: ./backend
+  #   ports:
+  #     - "${BACKEND_PORT:-8081}:8081"
+  #   environment:
+  #     AGENT_BASE_URL: http://agent:8000
+  #     AGENT_SERVICE_TOKEN: ${AGENT_SERVICE_TOKEN:-dev-service-token}
+  #   depends_on:
+  #     agent:
+  #       condition: service_healthy
