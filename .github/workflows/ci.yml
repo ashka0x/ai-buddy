@@ -1,0 +1,68 @@
+# CI: линтер, автотесты с отчётом о покрытии и сборка образов docker compose.
+# Покрытие считается только по коду agent/app (без тестов и зависимостей), порог — в agent/pyproject.toml.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agent:
+    name: agent (ruff + pytest + coverage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.32"
+          enable-cache: true
+          cache-dependency-glob: agent/uv.lock
+      - name: Install dependencies (frozen lockfile, Python 3.12)
+        run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check .
+      - name: Tests with coverage
+        # Тесты не ходят в сеть и не читают .env (FakeLLM, мок MCP); при покрытии ниже порога шаг падает.
+        run: uv run pytest -q   # отчёты term/html/xml включены в addopts (pyproject.toml)
+      - name: Coverage summary
+        if: always()
+        run: |
+          if [ -f coverage.xml ]; then
+            python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import xml.etree.ElementTree as ET
+          rate = float(ET.parse("coverage.xml").getroot().get("line-rate", 0)) * 100
+          print(f"### Покрытие строк agent/app: {rate:.1f}% (требование кейса > 80%; порог сборки 85%, считается с ветвлениями)")
+          PY
+          fi
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            agent/coverage.xml
+            agent/htmlcov
+          if-no-files-found: ignore
+
+  docker:
+    name: docker compose build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose file
+        run: docker compose config -q
+      - name: Build images
+        run: docker compose build

@@ -21,6 +21,9 @@
 | Оценка модели | сценарий «отгул»: 13.11 — 25/25; 14.11 на контракте 1.0.1 и BM25 — 15/15 (5 случаев × 3) | `agent/scripts/eval_scenarios.py`, `specs/agent/scenario-leave.md` |
 | Спеки (SDD) | цикл, действия, RAG, доступ, сценарий «отгул»; у требований есть трассировка на тесты | `specs/agent/` |
 
+## CI
+`.github/workflows/ci.yml`: job `agent` (`uv sync --frozen`, `ruff`, `pytest` с порогом 85%, отчёт `coverage-report`) и job `docker` (`docker compose config` + `build`). Файл написан без запуска в GitHub Actions: все его команды я прогонял локально по отдельности, но сам workflow заработает или упадёт только на первом PR.
+
 ## Что НЕ проверено
 - **Docker на реальной сети.** Compose проверен 14.11 в песочнице с TLS-прокси (образы собирались с подмонтированным CA, сами Dockerfile без него). На обычной машине сборка не запускалась; `uv` ставится из PyPI (`pip install uv==…`), а не из ghcr.io.
 - **Интеграция с реальным Go-бэкендом** (MCP Streamable HTTP, токены, SSE, отмена). Есть только мок `agent/tests/mock_mcp/server.py`. Совместимость `mcp==2.3.0` (Python) с Go SDK v1.8.0 не проверялась.
