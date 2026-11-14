@@ -18,7 +18,7 @@
 | RAG | поиск с ACL (роль, видимость, команда, владелец) до ранжирования; учебный чек-лист, 47 фрагментов | `agent/app/rag/` |
 | LLM | OpenRouter, `anthropic/claude-haiku-5.5`; живой прогон: текст, tool calling, `prepare_action`, таймаут | `agent/app/llm/` |
 | Тесты | 169 тестов, покрытие ≈ 99% (порог 85%), без сети и без чтения `.env` | `agent/tests/` |
-| Оценка модели | сценарий «отгул»: 5 случаев × 5 повторов = 25/25 | `agent/scripts/eval_scenarios.py`, `specs/agent/scenario-leave.md` |
+| Оценка модели | сценарий «отгул»: 13.11 — 25/25; 14.11 на контракте 1.0.1 и BM25 — 15/15 (5 случаев × 3) | `agent/scripts/eval_scenarios.py`, `specs/agent/scenario-leave.md` |
 | Спеки (SDD) | цикл, действия, RAG, доступ, сценарий «отгул»; у требований есть трассировка на тесты | `specs/agent/` |
 
 ## Что НЕ проверено
