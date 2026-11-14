@@ -23,7 +23,8 @@
 - AG-RAG-9. `sources[]` формирует код из разрешённых фрагментов: `id = document_id#chunk-NNN`, `title`, `url` (или `null`), `snippet` (≤ 300 символов + «…»), `is_test_data`. Модель ссылки и источники не генерирует. Повторы по `id` схлопываются.
 - AG-RAG-10. Все материалы прототипа синтетические: `is_test_data = true`, в ответах — пометка «тестовые данные», материалы не выдаются за регламенты Авито.
 - AG-RAG-11. Уже собранные `sources` сохраняются и при контролируемом сбое (AG-LOOP-10).
-- AG-RAG-12. Слова запроса, встречающиеся более чем в 30% фрагментов корпуса (при ≥ 10 фрагментах), при ранжировании не учитываются: общее слово вроде «стажёр» не даёт совпадения само по себе, вопрос вне базы знаний даёт пустую выдачу.
+- AG-RAG-12. Слова запроса, встречающиеся более чем в 30% **разрешённых пользователю** фрагментов (при ≥ 10 таких фрагментах), при ранжировании не учитываются: общее слово вроде «стажёр» не даёт совпадения само по себе, вопрос вне базы знаний даёт пустую выдачу.
+- AG-RAG-13. Ранжирование — BM25 (k1 = 1,5, b = 0,75) по разрешённым фрагментам; слова нормализуются префиксом 5 символов; заголовок весит вдвое больше текста; в выдачу попадают фрагменты с положительным счётом, не более 3. Статистика корпуса (частоты слов, средняя длина) считается только по фрагментам, доступным пользователю: недоступные не влияют на порядок и стоп-слова (AG-RAG-5).
 
 ## Сценарии
 1. *Стажёр спрашивает про отгул.* Находится общий фрагмент памятки → ответ + источник `doc-onboarding#chunk-002`.
@@ -42,6 +43,7 @@
 | AG-RAG-7 | `test_search_knowledge_returns_only_allowed_and_fills_sources`, `test_search_knowledge_not_offered_without_kb`, `test_search_knowledge_bad_query_and_sources_kept_on_failure`, `test_search_stage_is_reported` |
 | AG-RAG-9, 10 | `test_source_snippet_is_truncated_and_marked_test_data` |
 | AG-RAG-11 | `test_search_knowledge_bad_query_and_sources_kept_on_failure` |
+| AG-RAG-13 | `test_bm25_prefers_rarer_term_and_denser_match`, `test_title_match_outweighs_body_match`, `test_forbidden_chunks_do_not_change_ranking_or_stopwords`, `test_search_with_nothing_allowed_is_empty_and_stats_are_cached` |
 | AG-RAG-12 | `test_corpus_wide_token_does_not_match_alone`, `test_small_corpus_keeps_all_tokens`, `test_questions.py::out-of-scope-salary` |
 
 ## Пробелы

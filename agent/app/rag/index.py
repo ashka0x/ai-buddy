@@ -5,7 +5,9 @@
 """
 
 import json
+import math
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +20,9 @@ SNIPPET_LEN = 300
 # Токен, встречающийся в большей доле фрагментов, — «стоп-слово корпуса» («стажёр» в шапке
 # каждого пункта чек-листа): по нему нельзя отличить релевантный фрагмент от случайного.
 COMMON_TOKEN_SHARE = 0.3
+MIN_CORPUS_FOR_COMMON = 10
+TITLE_BOOST = 2  # во сколько раз заголовок весит больше текста
+BM25_K1, BM25_B = 1.5, 0.75
 
 
 @dataclass(frozen=True)
@@ -54,21 +59,51 @@ def is_allowed(user: User, chunk: Chunk) -> bool:
     return True
 
 
-def _tokens(text: str) -> set[str]:
+def _tokens(text: str) -> list[str]:
     # Грубая нормализация окончаний: префикс 5 символов — достаточно для прототипа.
-    return {w[:5] for w in re.findall(r"\w+", text.lower()) if len(w) > 2}
+    return [w[:5] for w in re.findall(r"\w+", text.lower()) if len(w) > 2]
+
+
+@dataclass(frozen=True)
+class _Stats:
+    """Статистика корпуса для BM25 — только по фрагментам, доступным пользователю."""
+
+    n: int
+    avgdl: float
+    df: dict[str, int]
+    common: frozenset[str]
 
 
 class KnowledgeBase:
     def __init__(self, chunks: list[Chunk]):
-        self._chunks = [(c, _tokens(c.title + " " + c.text)) for c in chunks if _acl_valid(c)]
-        df: dict[str, int] = {}
-        for _, toks in self._chunks:
-            for t in toks:
-                df[t] = df.get(t, 0) + 1
-        limit = COMMON_TOKEN_SHARE * len(self._chunks)
+        # Заголовок весит вдвое больше текста: совпадение с названием документа важнее.
+        self._chunks = [
+            (c, Counter(_tokens(c.text) + _tokens(c.title) * TITLE_BOOST))
+            for c in chunks
+            if _acl_valid(c)
+        ]
+        self._stats_cache: dict[tuple[str, ...], _Stats] = {}
+
+    def _stats(self, allowed: list[tuple[Chunk, Counter[str]]]) -> _Stats:
+        """Статистика по разрешённым фрагментам: закрытые документы не влияют на выдачу (AG-RAG-5)."""
+        key = tuple(c.id for c, _ in allowed)
+        cached = self._stats_cache.get(key)
+        if cached is not None:
+            return cached
+        df: Counter[str] = Counter()
+        for _, tf in allowed:
+            df.update(tf.keys())
+        n = len(allowed)
+        avgdl = sum(sum(tf.values()) for _, tf in allowed) / n if n else 0.0
         # Для малых корпусов (< 10 фрагментов) стоп-слов нет: доля там ничего не значит.
-        self._common = {t for t, n in df.items() if n > limit} if len(self._chunks) >= 10 else set()
+        common = (
+            frozenset(t for t, k in df.items() if k > COMMON_TOKEN_SHARE * n)
+            if n >= MIN_CORPUS_FOR_COMMON
+            else frozenset()
+        )
+        stats = _Stats(n=n, avgdl=avgdl, df=dict(df), common=common)
+        self._stats_cache[key] = stats
+        return stats
 
     @classmethod
     def from_file(cls, path: Path | None = None) -> "KnowledgeBase":
@@ -94,15 +129,27 @@ class KnowledgeBase:
         return cls(chunks)
 
     def search(self, user: User, query: str, k: int = 3) -> list[Chunk]:
-        q = _tokens(query) - self._common
+        """BM25 по разрешённым фрагментам. Права применяются до статистики и ранжирования."""
+        allowed = [(c, tf) for c, tf in self._chunks if is_allowed(user, c)]
+        if not allowed:
+            return []
+        st = self._stats(allowed)
+        terms = set(_tokens(query)) - st.common
         scored = []
-        for chunk, toks in self._chunks:
-            if not is_allowed(user, chunk):
-                continue
-            score = len(q & toks)
-            if score:
+        for chunk, tf in allowed:
+            dl = sum(tf.values())
+            score = 0.0
+            for t in terms:
+                f = tf.get(t, 0)
+                if not f:
+                    continue
+                idf = math.log(1 + (st.n - st.df[t] + 0.5) / (st.df[t] + 0.5))
+                score += (
+                    idf * f * (BM25_K1 + 1) / (f + BM25_K1 * (1 - BM25_B + BM25_B * dl / st.avgdl))
+                )
+            if score > 0:
                 scored.append((score, chunk))
-        scored.sort(key=lambda s: -s[0])
+        scored.sort(key=lambda s: -s[0])  # сортировка устойчива: при равенстве порядок корпуса
         return [c for _, c in scored[:k]]
 
 
