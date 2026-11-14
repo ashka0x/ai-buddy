@@ -1,3 +1,5 @@
+import pytest
+
 from app.api.main import get_llm
 from app.llm.fake import FakeLLM
 from tests.conftest import TOKEN_A, chat_body
@@ -159,3 +161,52 @@ def test_oversized_body_is_413(make_client):
 
 def test_health_needs_no_auth(make_client):
     assert make_client().get("/health", headers={"Authorization": ""}).status_code == 200
+
+
+def test_json_mode_cancels_loop_when_client_disconnects(monkeypatch):
+    """Go оборвал соединение (таймаут ожидания) -> цикл отменён, MCP-клиент закрыт (контракт §7)."""
+    import threading
+    import time
+
+    import httpx2
+    import uvicorn
+
+    from app.api import main as main_mod
+    from app.api.main import create_app, get_gateway_factory
+    from app.config import Settings, get_settings
+    from tests.conftest import AUTH, SERVICE_TOKEN, free_port_for_tests
+    from tests.fakes import FakeToolGateway
+
+    monkeypatch.setattr(main_mod, "DISCONNECT_POLL_S", 0.1)
+    state = {"opened": threading.Event(), "closed": threading.Event()}
+
+    class Gateway:
+        async def __aenter__(self):
+            state["opened"].set()
+            return FakeToolGateway()
+
+        async def __aexit__(self, *exc):
+            state["closed"].set()
+
+    app = create_app()
+    settings = Settings(agent_service_token=SERVICE_TOKEN, llm_timeout_s=30.0)
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_llm] = lambda: FakeLLM([20.0])  # «зависшая» модель
+    app.dependency_overrides[get_gateway_factory] = lambda: (lambda token: Gateway())
+
+    port = free_port_for_tests()
+    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    while not server.started:
+        time.sleep(0.02)
+    try:
+        with pytest.raises(httpx2.TimeoutException):
+            httpx2.post(
+                f"http://127.0.0.1:{port}/chat", json=chat_body(), headers=AUTH, timeout=0.5
+            )
+        assert state["opened"].is_set()
+        assert state["closed"].wait(3), "MCP-клиент не закрыт после обрыва соединения"
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)

@@ -41,7 +41,7 @@
 **Транспорт ответа**
 - AG-LOOP-14. `Accept: application/json` или его отсутствие → итоговый JSON. `text/event-stream` → SSE: `status(accepted)`, затем `status(thinking | retrieving | calling_tool)` и `action` по ходу, ровно одно `final` (в том числе с `error`) либо `error` при непредвиденном сбое. Каждые 15 с без событий — `: ping`.
 - AG-LOOP-15. При равных `q` выбирается JSON; ни один формат не допустим → 406.
-- AG-LOOP-16. При обрыве SSE-соединения цикл отменяется и MCP-клиент закрывается. Отмена не откатывает операции, уже выполненные Go.
+- AG-LOOP-16. При обрыве соединения (SSE и JSON) цикл отменяется и MCP-клиент закрывается. Отмена не откатывает операции, уже выполненные Go.
 - AG-LOOP-17. Состояние диалога между обращениями не хранится: историю присылает Go.
 
 ## Сценарии
@@ -71,6 +71,5 @@
 | AG-LOOP-6..13, сбои LLM/MCP | `test_llm_unexpected_exception_not_retryable`, `test_llm_provider_error_retryable`, `test_list_tools_failure_is_controlled_error`, `test_bad_token_gives_controlled_tool_error`, `test_unreachable_backend_gives_controlled_error` |
 
 ## Пробелы
-- AG-LOOP-16 (отмена при обрыве) проверен только косвенно: прямого теста на закрытие MCP-клиента при обрыве SSE нет.
-- Для JSON-режима отмена при обрыве соединения не реализована.
+- AG-LOOP-16: в JSON-режиме проверен тестом `test_json_mode_cancels_loop_when_client_disconnects` (реальный сервер, обрыв клиента, MCP-клиент закрыт); для SSE отдельного теста на закрытие MCP-клиента нет. Обнаружение обрыва в JSON — опрос раз в 0,5 с (`DISCONNECT_POLL_S`), служебная авторизация — чистый ASGI-middleware (BaseHTTPMiddleware ломает `is_disconnected()`).
 - Качество ответов реальной LLM не измеряется: тесты идут на `FakeLLM`. Набор вопросов стажёра (`agent/tests/fixtures/questions.yaml`) ещё не составлен.

@@ -1,6 +1,8 @@
 import pytest
 
-from tests.mock_mcp.server import MockBackend, start_in_thread
+from tests.mock_mcp.server import MockBackend, free_port, start_in_thread
+
+free_port_for_tests = free_port
 
 TOKEN_A = "token-user-a"
 TOKEN_B = "token-user-b"

@@ -2,7 +2,7 @@ import asyncio
 import hmac
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager
 from functools import lru_cache
 from typing import Any
@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.negotiate import SSE, choose_format
 from app.config import Settings, get_settings
@@ -25,6 +26,8 @@ from app.schemas import AgentError, ChatRequest, ChatResponse, ErrorResponse
 log = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 1 << 20  # 1 MiB, agent-api.yaml#PayloadTooLarge
+
+DISCONNECT_POLL_S = 0.5  # как часто в JSON-режиме проверяем, не оборвал ли Go соединение
 
 GatewayFactory = Callable[[str], AbstractAsyncContextManager[ToolGateway]]
 
@@ -63,33 +66,51 @@ def _bearer_ok(header: str, expected: str) -> bool:
     return hmac.compare_digest(token.strip().encode(), expected.encode())
 
 
+class ServiceAuthMiddleware:
+    """Служебная авторизация Go -> Agent. Раньше разбора тела: без секрета ни 422, ни 413.
+
+    Чистый ASGI, а не @app.middleware("http"): BaseHTTPMiddleware ломает request.is_disconnected(),
+    а по нему в JSON-режиме отменяется цикл при обрыве соединения.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"] != "/chat":
+            await self.app(scope, receive, send)
+            return
+        headers = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]}
+        denied = self._check(scope["app"], headers)
+        if denied is not None:
+            await denied(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+    @staticmethod
+    def _check(app: FastAPI, headers: dict[str, str]) -> JSONResponse | None:
+        settings = app.dependency_overrides.get(get_settings, get_settings)()
+        secret = settings.agent_service_token.get_secret_value()
+        if not secret:
+            log.error("AGENT_SERVICE_TOKEN не задан: /chat закрыт")
+            return error_response(503, "agent_unavailable", "Агент не настроен.", retryable=True)
+        if not _bearer_ok(headers.get("authorization", ""), secret):
+            return error_response(401, "unauthorized", "Нет или неверна служебная авторизация.")
+        length = headers.get("content-length", "")
+        if length.isdigit() and int(length) > MAX_BODY_BYTES:
+            return error_response(413, "payload_too_large", "Тело запроса больше 1 MiB.")
+        if choose_format(headers.get("accept")) is None:
+            return error_response(
+                406, "not_acceptable", "Поддерживаются application/json и text/event-stream."
+            )
+        return None
+
+
 def create_app() -> FastAPI:
     setup_logging()
     app = FastAPI(title="AI-buddy agent")
 
-    @app.middleware("http")
-    async def service_auth(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        # Служебная авторизация Go -> Agent. Раньше разбора тела: без секрета ни 422, ни 413.
-        if request.url.path == "/chat":
-            expected = request.app.dependency_overrides.get(get_settings, get_settings)()
-            secret = expected.agent_service_token.get_secret_value()
-            if not secret:
-                log.error("AGENT_SERVICE_TOKEN не задан: /chat закрыт")
-                return error_response(
-                    503, "agent_unavailable", "Агент не настроен.", retryable=True
-                )
-            if not _bearer_ok(request.headers.get("authorization", ""), secret):
-                return error_response(401, "unauthorized", "Нет или неверна служебная авторизация.")
-            length = request.headers.get("content-length", "")
-            if length.isdigit() and int(length) > MAX_BODY_BYTES:
-                return error_response(413, "payload_too_large", "Тело запроса больше 1 MiB.")
-            if choose_format(request.headers.get("accept")) is None:
-                return error_response(
-                    406, "not_acceptable", "Поддерживаются application/json и text/event-stream."
-                )
-        return await call_next(request)
+    app.add_middleware(ServiceAuthMiddleware)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -204,8 +225,20 @@ def create_app() -> FastAPI:
                 media_type="text/event-stream",
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )
-        resp = await process(request, llm, open_gateway, settings, kb)
-        return JSONResponse(resp.model_dump(mode="json"))
+        # JSON-режим: если Go оборвал соединение (таймаут ожидания), цикл отменяется,
+        # MCP-клиент закрывается. Отмена не откатывает уже сохранённое в Go (контракт §7).
+        work = asyncio.create_task(process(request, llm, open_gateway, settings, kb))
+        try:
+            while True:
+                done, _ = await asyncio.wait({work}, timeout=DISCONNECT_POLL_S)
+                if done:
+                    return JSONResponse(work.result().model_dump(mode="json"))
+                if await http.is_disconnected():
+                    log.info("Клиент оборвал соединение: цикл отменён")
+                    return Response(status_code=499)
+        finally:
+            if not work.done():
+                work.cancel()
 
     return app
 
