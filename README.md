@@ -117,7 +117,7 @@ TODO: появятся вместе с backend. Для проверки аген
 
 ```bash
 cd agent
-uv run pytest          # 183 теста; отчёт в терминале, htmlcov/index.html, coverage.xml
+uv run pytest          # 185 тестов; отчёт в терминале, htmlcov/index.html, coverage.xml
 uv run ruff check .
 ```
 

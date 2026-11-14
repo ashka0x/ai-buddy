@@ -71,5 +71,5 @@
 | AG-LOOP-6..13, сбои LLM/MCP | `test_llm_unexpected_exception_not_retryable`, `test_llm_provider_error_retryable`, `test_list_tools_failure_is_controlled_error`, `test_bad_token_gives_controlled_tool_error`, `test_unreachable_backend_gives_controlled_error` |
 
 ## Пробелы
-- AG-LOOP-16: в JSON-режиме проверен тестом `test_json_mode_cancels_loop_when_client_disconnects` (реальный сервер, обрыв клиента, MCP-клиент закрыт); для SSE отдельного теста на закрытие MCP-клиента нет. Обнаружение обрыва в JSON — опрос раз в 0,5 с (`DISCONNECT_POLL_S`), служебная авторизация — чистый ASGI-middleware (BaseHTTPMiddleware ломает `is_disconnected()`).
+- AG-LOOP-16: проверен для обоих режимов: `test_json_mode_cancels_loop_when_client_disconnects` и `test_sse_mode_cancels_loop_when_client_disconnects` (реальный сервер, «зависшая» модель, обрыв клиента, MCP-клиент закрыт). Обрыв в JSON-режиме обнаруживается опросом раз в 0,5 с (`DISCONNECT_POLL_S`); служебная авторизация — чистый ASGI-middleware (BaseHTTPMiddleware ломает `is_disconnected()`).
 - Качество ответов реальной LLM не измеряется: тесты идут на `FakeLLM`. Набор вопросов стажёра (`agent/tests/fixtures/questions.yaml`) ещё не составлен.
