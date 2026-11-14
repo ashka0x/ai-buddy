@@ -102,3 +102,16 @@ def test_from_file_single_path(tmp_path):
         encoding="utf-8",
     )
     assert [c.id for c in KnowledgeBase.from_file(f).search(user(), "отгул")] == ["x#chunk-001"]
+
+
+def test_corpus_wide_token_does_not_match_alone():
+    # «стажёр» есть в каждом фрагменте: сам по себе он не должен давать совпадение (AG-RAG-12)
+    chunks = [chunk(id=f"d#chunk-{n:03d}", text=f"стажёр тема{n}") for n in range(1, 11)]
+    kb = KnowledgeBase(chunks)
+    assert kb.search(user(), "стажёр") == []
+    assert [c.id for c in kb.search(user(), "стажёр тема3")] == ["d#chunk-003"]
+
+
+def test_small_corpus_keeps_all_tokens():
+    kb = KnowledgeBase([chunk(text="стажёр отгул")])
+    assert len(kb.search(user(), "стажёр")) == 1

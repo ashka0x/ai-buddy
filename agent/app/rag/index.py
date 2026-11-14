@@ -15,6 +15,9 @@ ROLES = {"intern", "mentor", "admin"}
 VISIBILITIES = {"company", "team", "private"}
 DATA_DIR = Path(__file__).parent / "data"
 SNIPPET_LEN = 300
+# Токен, встречающийся в большей доле фрагментов, — «стоп-слово корпуса» («стажёр» в шапке
+# каждого пункта чек-листа): по нему нельзя отличить релевантный фрагмент от случайного.
+COMMON_TOKEN_SHARE = 0.3
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,13 @@ def _tokens(text: str) -> set[str]:
 class KnowledgeBase:
     def __init__(self, chunks: list[Chunk]):
         self._chunks = [(c, _tokens(c.title + " " + c.text)) for c in chunks if _acl_valid(c)]
+        df: dict[str, int] = {}
+        for _, toks in self._chunks:
+            for t in toks:
+                df[t] = df.get(t, 0) + 1
+        limit = COMMON_TOKEN_SHARE * len(self._chunks)
+        # Для малых корпусов (< 10 фрагментов) стоп-слов нет: доля там ничего не значит.
+        self._common = {t for t, n in df.items() if n > limit} if len(self._chunks) >= 10 else set()
 
     @classmethod
     def from_file(cls, path: Path | None = None) -> "KnowledgeBase":
@@ -84,7 +94,7 @@ class KnowledgeBase:
         return cls(chunks)
 
     def search(self, user: User, query: str, k: int = 3) -> list[Chunk]:
-        q = _tokens(query)
+        q = _tokens(query) - self._common
         scored = []
         for chunk, toks in self._chunks:
             if not is_allowed(user, chunk):

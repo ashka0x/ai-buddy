@@ -23,6 +23,7 @@
 - AG-RAG-9. `sources[]` формирует код из разрешённых фрагментов: `id = document_id#chunk-NNN`, `title`, `url` (или `null`), `snippet` (≤ 300 символов + «…»), `is_test_data`. Модель ссылки и источники не генерирует. Повторы по `id` схлопываются.
 - AG-RAG-10. Все материалы прототипа синтетические: `is_test_data = true`, в ответах — пометка «тестовые данные», материалы не выдаются за регламенты Авито.
 - AG-RAG-11. Уже собранные `sources` сохраняются и при контролируемом сбое (AG-LOOP-10).
+- AG-RAG-12. Слова запроса, встречающиеся более чем в 30% фрагментов корпуса (при ≥ 10 фрагментах), при ранжировании не учитываются: общее слово вроде «стажёр» не даёт совпадения само по себе, вопрос вне базы знаний даёт пустую выдачу.
 
 ## Сценарии
 1. *Стажёр спрашивает про отгул.* Находится общий фрагмент памятки → ответ + источник `doc-onboarding#chunk-002`.
@@ -41,6 +42,7 @@
 | AG-RAG-7 | `test_search_knowledge_returns_only_allowed_and_fills_sources`, `test_search_knowledge_not_offered_without_kb`, `test_search_knowledge_bad_query_and_sources_kept_on_failure`, `test_search_stage_is_reported` |
 | AG-RAG-9, 10 | `test_source_snippet_is_truncated_and_marked_test_data` |
 | AG-RAG-11 | `test_search_knowledge_bad_query_and_sources_kept_on_failure` |
+| AG-RAG-12 | `test_corpus_wide_token_does_not_match_alone`, `test_small_corpus_keeps_all_tokens`, `test_questions.py::out-of-scope-salary` |
 
 ## Пробелы
 - Поиск — пересечение слов по префиксам (первые 5 символов). Качество на реальных вопросах не измерено; векторный поиск не делался.

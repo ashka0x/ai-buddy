@@ -17,7 +17,7 @@
 | Права | `user_id`/`team_id`/`owner_id` вырезаются из аргументов моделей; `run_token` не в промпте и логах | `specs/agent/agent-access.md` |
 | RAG | поиск с ACL (роль, видимость, команда, владелец) до ранжирования; учебный чек-лист, 47 фрагментов | `agent/app/rag/` |
 | LLM | OpenRouter, `anthropic/claude-haiku-5.5`; живой прогон: текст, tool calling, `prepare_action`, таймаут | `agent/app/llm/` |
-| Тесты | 169 тестов + 1 `xfail`, покрытие ≈ 99% (порог 85%), без сети и без чтения `.env` | `agent/tests/` |
+| Тесты | 169 тестов, покрытие ≈ 99% (порог 85%), без сети и без чтения `.env` | `agent/tests/` |
 | Оценка модели | сценарий «отгул»: 5 случаев × 5 повторов = 25/25 | `agent/scripts/eval_scenarios.py`, `specs/agent/scenario-leave.md` |
 | Спеки (SDD) | цикл, действия, RAG, доступ, сценарий «отгул»; у требований есть трассировка на тесты | `specs/agent/` |
 
