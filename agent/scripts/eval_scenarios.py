@@ -51,7 +51,9 @@ class DenyingGateway:
 
 
 def _dates(resp) -> list[str]:
-    return [m for a in resp.actions for m in re.findall(r"\d{4}-\d{2}-\d{2}", str(a.args))]
+    # Различные даты в аргументах: `date` или пара `date_from`/`date_to` для одного дня — одно и то же.
+    found = (m for a in resp.actions for m in re.findall(r"\d{4}-\d{2}-\d{2}", str(a.args)))
+    return sorted(set(found))
 
 
 def _cards(resp):
