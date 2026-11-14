@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from contextlib import AsyncExitStack
 from typing import Any
 
@@ -10,6 +11,8 @@ from mcp.client.streamable_http import streamable_http_client
 from app.llm.base import ToolSpec
 from app.mcp_client.base import McpConnectionError, ToolResult
 from app.mcp_client.errors import parse_tool_result
+
+logger = logging.getLogger(__name__)
 
 
 class McpToolGateway:
@@ -23,10 +26,20 @@ class McpToolGateway:
         self._session: ClientSession | None = None
 
     async def __aenter__(self) -> "McpToolGateway":
+        task = asyncio.current_task()
+        before = task.cancelling() if task else 0
         try:
             await asyncio.wait_for(self._connect(), self._timeout)
-        except Exception as exc:
-            await self._stack.aclose()
+        except (Exception, asyncio.CancelledError) as exc:
+            # Отказ в соединении внутри anyio-группы задач приходит как CancelledError.
+            # Закрытие стека выходит из cancel scope и снимает его отмену; если после этого
+            # отмена всё ещё висит на задаче, её запросили снаружи — пробрасываем дальше.
+            try:
+                await self._stack.aclose()
+            except (Exception, asyncio.CancelledError) as close_exc:
+                logger.debug("MCP: ошибка при закрытии: %s", type(close_exc).__name__)
+            if task and task.cancelling() > before:
+                raise
             raise McpConnectionError(f"MCP недоступен: {type(exc).__name__}") from None
         return self
 
