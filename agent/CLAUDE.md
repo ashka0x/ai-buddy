@@ -43,21 +43,33 @@ agent/
 ## Ближайшие задачи
 - [ ] Вписать в `specs/agent-backend-contract.md` раздел «Принятые решения» (см. ниже)
 - [ ] Выписать 10–15 реальных вопросов стажёра по чек-листу Авито → тестовый набор для агента (`tests/fixtures/questions.yaml`)
-- [ ] Вертикальный срез: `POST /chat` → цикл → `prepare_action` через мок MCP → черновик → подтверждение → результат → ответ со статусом
-- [ ] Тест изоляции: два параллельных `/chat` разных пользователей не путают `run_token`
-- [ ] Тесты на отказы backend (`policy_denied`, `invalid_args`) — агент корректно объясняет пользователю
-- [ ] `search_checklist` по тестовому чек-листу с фильтром по `rag_scope`
-- [ ] SDD-спецификации поведения агента и каждого инструмента в `specs/`
+- [x] Вертикальный срез (каркас, FakeLLM + мок MCP): `POST /chat` → цикл → `prepare_action` через мок MCP → черновик → подтверждение → результат → ответ со статусом
+- [x] Тест изоляции: два параллельных `/chat` разных пользователей не путают `run_token`
+- [x] Тесты на отказы backend (`policy_denied`, `invalid_args`) — агент корректно объясняет пользователю
+- [x] `search_knowledge` (вместо search_checklist; пока на синтетических документах), по тестовому чек-листу с ACL-фильтром (role + visibility + team_id/owner_id, `specs/backend-agent-decisions.md` §4)
+- [x] SDD-спецификации поведения агента в `specs/agent/` (цикл, действия, RAG, доступ); спеки сценариев и инструментов — когда будут сценарии
 - [x] Контракт agent ↔ backend (`specs/agent-backend-contract.md`)
-- [ ] OpenAPI-схема `specs/agent-api.yaml`
-- [ ] Обработка сбоев LLM + тесты на них
+- [x] OpenAPI-схема `specs/agent-api.yaml` (зафиксирована backend-разработчиком)
+- [x] Обработка сбоев LLM + тесты на них
 
 ## Решаем мы (backend опирается на нас)
-- [ ] Ограничения RAG — поле `execution_context.rag_scope` (например, список доступных разделов чек-листа). Предложение.
-- [ ] После подтверждения: Go сразу исполняет действие и вызывает агента с результатом, агент только формирует текст. Предложение — меньше вызовов LLM и точек отказа.
-- [ ] Адрес MCP-сервера — из `BACKEND_MCP_URL` в `.env`, не в запросе. Предложение.
+- [x] Ограничения RAG — по `user` (role, team_id, id), поле `rag_scope` не используется: решение backend, §4.
+- [x] После подтверждения: Python вызывает `execute_action(action_id)` через MCP, Go исполняет и сохраняет результат (решение backend, §5).
+- [x] Адрес MCP-сервера — из `BACKEND_MCP_URL` в `.env`, не в запросе.
 
 ## Нерешённое (влияет на этот модуль)
 - ~~Язык~~ → Python (FastAPI); backend на Go, связь по HTTP + MCP
-- LLM-провайдер и модель
+- ~~LLM-провайдер~~ → OpenRouter (`anthropic/claude-haiku-5.5`, `LLM_PROVIDER=openai_compat`); проверено живым прогоном 13.11.2026: текст, tool calling, `prepare_action`, `llm_timeout`
 - Список сценариев — от него зависит набор инструментов
+
+## Принятые решения агента (бэкенд опирается на них; вопросы к бэкендеру отложены)
+- Карточка действия строится только из ответа Go (`action_id`, `kind`, `args`, `status`). Если Go отказал на `prepare_action` и `action_id` не вернул — карточки нет, причину объясняет текст ответа.
+- Результат действий в MCP — `structuredContent = {ok, action, error}` (контракт 1.0.1): карточка = `action` как есть, ветвление по `error.code`, нет `action` — нет карточки (см. `specs/agent/agent-actions.md`).
+- `execute_action` вызывается только с `action_id == confirmed_action_id`; иначе вызов блокируется в коде, до backend не доходит.
+- Сбой связи при `execute_action` → `unknown` + `tool_outcome_unknown` (retryable=false), повторов нет.
+- Лимиты: 5 вызовов LLM, 8 MCP `tools/call`, 120 с на обращение, MCP-вызов ограничен остатком бюджета; превышение → `step_limit` / `run_timeout`.
+- Вход валидируется строго (role-enum, длины, `message == ""` при подтверждении); `attributes` и отсутствующие `history`/`confirmed_action_id` допускаются.
+- SSE (`Accept: text/event-stream`): status → action → final|error, ping каждые 15 с; при обрыве клиента цикл отменяется, MCP-клиент закрывается. Accept без допустимого формата → 406, равные q → JSON.
+- RAG: `app/rag` — in-memory поиск по синтетическим документам; ACL (role + visibility + team_id/owner_id) применяется до ранжирования и до передачи модели; `sources` строит код (`document_id#chunk_id`). Локальный инструмент `search_knowledge`, не MCP.
+- Нет настроенного LLM-провайдера → 503 `agent_unavailable`.
+- Не сделано: интеграционный прогон с реальным Go, реальный LLM-провайдер, векторный поиск.

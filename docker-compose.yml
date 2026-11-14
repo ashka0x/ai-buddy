@@ -1,0 +1,60 @@
+# AI-buddy: запуск одной командой — `docker compose up --build`.
+# Сейчас в составе: agent (Python, FastAPI) и mock-backend (мок MCP-сервера Go-backend).
+# Переменные берутся из .env в корне (см. .env.example) или окружения; без них работает демо
+# на LLM_PROVIDER=fake. Backend (Go), frontend, PostgreSQL и Redis добавим сюда же.
+name: ai-buddy
+
+services:
+  mock-backend:
+    build:
+      context: ./agent
+      dockerfile: Dockerfile.mock
+    # Порт наружу не публикуется: мок доступен только агенту внутри сети compose.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  agent:
+    build: ./agent
+    ports:
+      - "${AGENT_PORT:-8000}:8000"
+    depends_on:
+      mock-backend:
+        condition: service_healthy
+    environment:
+      # Значение по умолчанию — только для локального демо; в реальном окружении задайте свой секрет.
+      AGENT_SERVICE_TOKEN: ${AGENT_SERVICE_TOKEN:-dev-service-token}
+      BACKEND_MCP_URL: http://mock-backend:8080/mcp
+      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_FOLDER_ID: ${LLM_FOLDER_ID:-}
+      LLM_TIMEOUT_S: ${LLM_TIMEOUT_S:-30}
+      LLM_SYSTEM_CERTS: ${LLM_SYSTEM_CERTS:-false}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # --- Go-backend (добавить, когда появится backend/) -------------------------------------
+  # 1. Раскомментировать сервис, указать порт и healthcheck.
+  # 2. У сервиса agent заменить BACKEND_MCP_URL на http://backend:8081/mcp и
+  #    depends_on: mock-backend -> backend; сервис mock-backend удалить.
+  # 3. AGENT_SERVICE_TOKEN — один и тот же секрет у backend и agent (Go -> Python, Bearer).
+  #
+  # backend:
+  #   build: ./backend
+  #   ports:
+  #     - "${BACKEND_PORT:-8081}:8081"
+  #   environment:
+  #     AGENT_BASE_URL: http://agent:8000
+  #     AGENT_SERVICE_TOKEN: ${AGENT_SERVICE_TOKEN:-dev-service-token}
+  #   depends_on:
+  #     agent:
+  #       condition: service_healthy
