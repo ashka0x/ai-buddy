@@ -47,10 +47,13 @@ Go создаёт новый `run_token` на каждое обращение: 3
 байта в base64url. Токен непрозрачен для Python; JWT не нужен.
 Go хранит SHA-256 токена и запись:
 
-`user_id, conversation_id, request_id, allowed_tools, expires_at, revoked_at`.
+`user_id, conversation_id, request_id, allowed_tools, expires_at`.
 
-Хранилище в итоговом прототипе — PostgreSQL; in-memory реализация допустима
-для первого локального соединения. TTL — **180 секунд**, не продлевается.
+Хранилище — Redis: ключ `run_token:<SHA-256 токена>`, значение содержит scope
+и время истечения. Данные и абсолютное время истечения записываются одной
+командой SET с NX. TTL — **180 секунд**, не продлевается при чтении.
+Отзыв выполняется удалением ключа; revoked_at не хранится. Действия,
+подтверждения и результаты остаются в PostgreSQL.
 Go определяет разрешённые инструменты по текущему пользователю и конфигурации;
 модель не расширяет этот список. Каждый вызов дополнительно проверяет права
 на объект. Истёкший, отозванный или неизвестный токен отклоняется.
@@ -390,7 +393,7 @@ Go завершает или отмечает unknown и сохраняет от
 - Целевая ревизия MCP: `2026-07-28`, транспорт Streamable HTTP.
 - Версии фиксируются в go.mod и файле зависимостей Python, без плавающего latest.
 
-Пара выбрана по документации; совместная работа ещё не проверена запуском.
+Пара выбрана по документации; результат проверки связи записан ниже.
 Проверка связи — часть реализации, а не отдельное согласование.
 Если обнаружится воспроизводимая несовместимость, исправляем её как техническую
 ошибку с обновлением спецификации и файлов зависимостей.
@@ -398,6 +401,86 @@ Go завершает или отмечает unknown и сохраняет от
 Первый инструмент Go: `get_current_user()` с пустыми аргументами, возвращает
 id, role, team_id из проверенного run_token. Пользовательский ID от модели
 не принимает. Это проверка идентификации, не бизнес-сценарий кейса.
+
+Для первой реализации выбираем stateless Streamable HTTP с JSON-ответами:
+MCP session ID не хранится и не участвует в авторизации. HTTP-граница проверяет
+run_token до передачи каждого запроса в SDK, handler инструмента повторно
+проверяет токен и allowed_tools. Пользователь читается из PostgreSQL по user_id
+сохранённого scope, а не из аргументов инструмента.
+Входная схема — пустой object без дополнительных полей. Успешный
+structuredContent — `{ "id": string, "role": string, "team_id": string | null }`;
+оболочка действий `{ok, action, error}` к этому инструменту не применяется.
+Полная проверка приложения с настоящими PostgreSQL/Redis остаётся обязательной.
+
+Проверка 15 ноября 2026: Go SDK v1.8.0 client → Go MCP handler прошла через
+HTTP RoundTripper в памяти, без TCP и настоящих PostgreSQL/Redis. В ревизии
+2026-07-28 SDK Connect начинает обмен через server/discover; затем проверены
+tools/list и get_current_user, два пользователя, nullable team_id, отказ на
+аргументы identity, 401 для неизвестных/истёкших/отозванных токенов и 503 при
+сбое хранилища. Отзыв между HTTP-проверкой и tool handler также блокирует чтение.
+Тесты MCP и race detector прошли. Этот тест сам по себе не проверяет Python SDK.
+
+Дополнительная проверка 15 ноября: настоящий Python SDK 2.3.0 → Go handler по
+HTTP/TCP на временном localhost-порту. Через `mcp.Client` согласована ревизия
+2026-07-28; проверены discovery, tools/list, get_current_user, два параллельных
+пользователя, 401 без токена, с неизвестным/истёкшим токеном и после отзыва.
+Уже открытый Python-клиент после отзыва теряет доступ, второй пользователь
+продолжает работать. Хранилища в этом тесте подменены; полный Python agent,
+PostgreSQL и Redis в запуске не участвовали.
+
+Отдельно 15 ноября проверен настоящий локальный PostgreSQL через production
+ConversationRepository: создание и выборка диалогов владельца, отказ другому
+владельцу на чтение/запись, пустая история, сохранение user/assistant одной
+транзакцией, откат первого INSERT и updated_at при ошибке второго INSERT,
+последние 20 сообщений в хронологическом порядке. Тест создаёт свои UUID-фикстуры
+и удаляет их при завершении. Запуск прошёл; Python и Redis в нём не участвовали.
+Повторный запуск требует тега integration, TEST_POSTGRES_INTEGRATION=1 и
+окружения приложения с локальным POSTGRES_HOST. Тест:
+backend/internal/storage/postgres/conversation_repository_integration_test.go.
+
+Обнаружена несовместимость текущего `McpToolGateway` из локального origin/main:
+`ClientSession.initialize()` использует legacy handshake; с Go-сервером,
+объявляющим только 2026-07-28, следующий tools/list завершается MCPError.
+Проверенный вариант подключения для Python 2.3.0 — высокоуровневый `Client`,
+который выполняет server/discover. В `app/mcp_client/client.py` нужно добавить
+`Client` к импорту из mcp и заменить `_connect`:
+
+```python
+async def _connect(self) -> None:
+    http = await self._stack.enter_async_context(
+        httpx2.AsyncClient(headers={"Authorization": f"Bearer {self._run_token}"})
+    )
+    client = await self._stack.enter_async_context(
+        Client(
+            streamable_http_client(self._url, http_client=http),
+            read_timeout_seconds=self._timeout,
+            cache=None,
+        )
+    )
+    self._session = client.session
+```
+
+Также в `__aenter__` вместо `await asyncio.wait_for(self._connect(), self._timeout)`:
+
+```python
+async with asyncio.timeout(self._timeout):
+    await self._connect()
+```
+
+Так вход и выход из контекстов SDK выполняются в одной asyncio-задаче;
+wait_for создавал отдельную задачу для `_connect`. Ошибки и внешнюю отмену
+по-прежнему обрабатывает существующий код gateway. Сам Python gateway этим
+изменением документа не исправлен: код есть в Git ref, но отсутствует в checkout.
+
+Повторный запуск теста (Python-окружение с mcp==2.3.0 подготавливается отдельно):
+
+```sh
+cd backend
+MCP_PYTHON=/path/to/venv/bin/python go test -tags integration ./internal/mcpserver -run '^TestPythonMCPInterop$' -count=1 -v
+```
+
+Тесту необходимы Python SDK и возможность открыть localhost-порт. Без
+MCP_PYTHON тест пропускается; обычный go test ./... не требует Python.
 
 Минимальная интеграционная проверка: JSON запрос/ответ; служебный 401;
 MCP discovery и tool call; отказ без run_token, с истёкшим и отозванным токеном;
