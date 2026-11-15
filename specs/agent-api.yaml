@@ -1,0 +1,512 @@
+openapi: 3.0.3
+info:
+  title: AI-buddy Agent API
+  version: 1.0.1
+  description: |
+    Внутренний контракт Go Backend -> Python Agent, зафиксированный backend-разработчиком.
+    Версия документа 1.0.1; версия сообщений в JSON — строка "1".
+    Это не frontend API и не описание MCP-инструментов.
+
+    Python управляет RAG и агентным циклом. Go владеет пользователями,
+    диалогами, подтверждениями и фактическими результатами бизнес-операций.
+    Правила реализации, лимиты и конфигурация описаны в backend-agent-decisions.md.
+
+    POST /chat поддерживает итоговый JSON и SSE по заголовку Accept.
+    Порядок реализации: сначала интеграционный запуск JSON, затем SSE.
+    Спецификация описывает целевой контракт, а не готовность реализации.
+tags:
+  - name: Agent
+    description: Обработка одного сообщения или продолжения после подтверждения.
+security:
+  - ServiceBearer: []
+paths:
+  /chat:
+    post:
+      tags: [Agent]
+      operationId: chat
+      summary: Обработать одно обращение к агенту
+      description: |
+        Go аутентифицирует пользователя, проверяет доступ к диалогу,
+        загружает историю и выдаёт новый run_token для этого обращения.
+        Python не принимает запросы непосредственно от браузера.
+
+        Accept: application/json (также режим по умолчанию) — итоговый JSON.
+        Accept: text/event-stream — события status/action/final/error.
+        SSE завершается одним final либо error; EOF до них — незавершённый ответ.
+        Соединение не переподключается автоматически, весь POST не повторяется.
+        Состав data для каждого события описан в x-sse-events.
+
+        Бюджет агента — 120 с с момента принятия запроса, одного LLM-вызова —
+        30 с, одного MCP-вызова — 10 с; каждый ограничен остатком бюджета.
+        Максимум 5 LLM-вызовов и 8 вызовов MCP на обращение.
+        Таймаут ожидания Go — 130 с; run_token действует не более 180 с.
+
+        history содержит предыдущие сообщения; текущее message в ней
+        не дублируется. Python не хранит историю между обращениями.
+
+        execution_context обрабатывается кодом, не включается в промпт,
+        историю или логи. На одно обращение Python создаёт отдельный
+        MCP-клиент с run_token в Authorization каждого MCP HTTP-запроса.
+        Клиент закрывается после завершения, ошибки или отмены обработки.
+
+        user — доверенный контекст от Go. При выполнении MCP-операции Go
+        заново проверяет токен, права и принадлежность объекта.
+        Python применяет политику доступа к RAG ДО передачи фрагментов LLM;
+        политика role + visibility + team_id/owner_id зафиксирована
+        в backend-agent-decisions.md. Документ без ACL исключается из поиска.
+
+        confirmed_action_id передаётся только после проверки подтверждения
+        в Go. Его наличие не заменяет серверную проверку подтверждения
+        и не позволяет модели изменить сохранённые аргументы действия.
+
+        Go сохраняет результаты операций во время вызова MCP, до финального
+        ответа модели. Сбой ответа не отменяет уже выполненную операцию.
+        request_id служит корреляции, а не ключом идемпотентности действия.
+      x-sse-events:
+        status:
+          $ref: '#/components/schemas/StatusEvent'
+        action:
+          $ref: '#/components/schemas/ActionEvent'
+        final:
+          $ref: '#/components/schemas/ChatResponse'
+        error:
+          $ref: '#/components/schemas/ErrorResponse'
+      x-sse-heartbeat-seconds: 15
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatRequest'
+            examples:
+              message:
+                summary: Новое сообщение; все данные синтетические
+                value:
+                  version: '1'
+                  request_id: run-demo-001
+                  conversation_id: conversation-demo-001
+                  user:
+                    id: user-demo-001
+                    role: intern
+                    team_id: team-demo-001
+                    attributes: {}
+                  history: []
+                  message: Помоги разобраться с адаптацией.
+                  confirmed_action_id: null
+                  execution_context:
+                    run_token: demo-placeholder-not-a-real-token
+              continuation:
+                summary: Продолжение после подтверждения в Go
+                value:
+                  version: '1'
+                  request_id: run-demo-002
+                  conversation_id: conversation-demo-001
+                  user:
+                    id: user-demo-001
+                    role: intern
+                    team_id: team-demo-001
+                    attributes: {}
+                  history:
+                    - role: user
+                      content: Подготовь действие.
+                    - role: assistant
+                      content: Черновик готов. Проверь и подтверди его.
+                  message: ''
+                  confirmed_action_id: action-demo-001
+                  execution_context:
+                    run_token: another-demo-placeholder-not-a-real-token
+      responses:
+        '200':
+          description: |
+            Итог обработки, включая контролируемый сбой агента.
+            При успехе error = null; при обработанном сбое error заполнен.
+            HTTP 200 не означает, что каждое бизнес-действие успешно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatResponse'
+              examples:
+                answer:
+                  summary: Ответ без бизнес-действий
+                  value:
+                    version: '1'
+                    request_id: run-demo-001
+                    reply: Расскажи, на каком этапе адаптации ты сейчас.
+                    actions: []
+                    sources: []
+                    error: null
+                draft:
+                  summary: Формат карточки; demo_action не является бизнес-инструментом
+                  value:
+                    version: '1'
+                    request_id: run-demo-001
+                    reply: Черновик готов. Проверь параметры и подтверди действие.
+                    actions:
+                      - id: action-demo-001
+                        tool: execute_action
+                        kind: demo_action
+                        args:
+                          description: Синтетический пример действия
+                        status: needs_confirmation
+                        result: null
+                    sources:
+                      - id: document-demo-001#chunk-001
+                        title: Тестовая инструкция
+                        url: null
+                        snippet: Это синтетический пример, а не регламент Авито.
+                        is_test_data: true
+                    error: null
+                handledFailure:
+                  summary: Контролируемый таймаут модели
+                  value:
+                    version: '1'
+                    request_id: run-demo-001
+                    reply: Не удалось получить ответ модели. Попробуй позже.
+                    actions: []
+                    sources: []
+                    error:
+                      code: llm_timeout
+                      message: Превышено время ожидания ответа модели.
+                      retryable: true
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  UTF-8, кадры event/data с пустой строкой между ними.
+                  data — JSON по схеме соответствующего x-sse-events.
+                  final содержит полный ChatResponse, включая actions/sources.
+                  error содержит ErrorResponse с request_id текущего обращения.
+                  Контролируемый сбой завершается final с заполненным error;
+                  непредвиденный сбой после открытия потока — событием error.
+                  Каждые 15 с без событий отправляется комментарий : ping.
+              example: |
+                event: status
+                data: {"version":"1","request_id":"run-demo-001","stage":"accepted"}
+
+                event: final
+                data: {"version":"1","request_id":"run-demo-001","reply":"Чем помочь?","actions":[],"sources":[],"error":null}
+
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/InvalidRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+components:
+  securitySchemes:
+    ServiceBearer:
+      type: http
+      scheme: bearer
+      description: |
+        Служебная авторизация Go -> Python. Общий секрет AGENT_SERVICE_TOKEN
+        берётся из окружения обоих сервисов и передаётся как Authorization: Bearer.
+        Это НЕ пользовательский токен и НЕ run_token для MCP.
+  responses:
+    InvalidRequest:
+      description: |
+        400 — некорректный JSON; 422 — JSON не соответствует контракту,
+        версия не поддерживается или нарушены условия полей.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Отсутствует или неверна служебная авторизация Go -> Python.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotAcceptable:
+      description: Accept не допускает ни application/json, ни text/event-stream.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    PayloadTooLarge:
+      description: Тело запроса превышает 1 MiB (1048576 байт).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalError:
+      description: Непредвиденный сбой Python; без traceback и секретов в ответе.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unavailable:
+      description: Агент временно не может принять обращение.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    ChatRequest:
+      type: object
+      required:
+        - version
+        - request_id
+        - conversation_id
+        - user
+        - history
+        - message
+        - confirmed_action_id
+        - execution_context
+      properties:
+        version:
+          type: string
+          enum: ['1']
+        request_id:
+          type: string
+          minLength: 1
+          description: ID текущего обращения; не секрет и не разрешение доступа.
+        conversation_id:
+          type: string
+          minLength: 1
+          description: Go предварительно проверяет доступ пользователя к диалогу.
+        user:
+          $ref: '#/components/schemas/UserContext'
+        history:
+          type: array
+          maxItems: 20
+          description: Предыдущие сообщения от старых к новым, без текущего message.
+          items:
+            $ref: '#/components/schemas/HistoryMessage'
+        message:
+          type: string
+          maxLength: 8000
+          description: |
+            При confirmed_action_id = null требуется непустой после trim текст.
+            При подтверждении message строго равен пустой строке.
+            Условия между полями дополнительно проверяет код сервера.
+        confirmed_action_id:
+          type: string
+          minLength: 1
+          nullable: true
+          description: ID действия, подтверждённого в Go; null для обычного сообщения.
+        execution_context:
+          $ref: '#/components/schemas/ExecutionContext'
+    UserContext:
+      type: object
+      required: [id, role, team_id, attributes]
+      properties:
+        id:
+          type: string
+          minLength: 1
+        role:
+          type: string
+          enum: [intern, mentor, admin]
+          description: Роль из Go. admin не даёт неявного обхода ACL документов.
+        team_id:
+          type: string
+          minLength: 1
+          nullable: true
+          description: null, если команда не назначена; это не даёт доступ ко всем командам.
+        attributes:
+          type: object
+          description: |
+            Дополнительные проверенные атрибуты для ABAC. Только необходимые
+            агенту сведения; отсутствие атрибута не означает разрешение.
+            В версии 1 Go передаёт пустой объект. Дополнительных ключей нет;
+            ACL документов использует id, role и team_id, а не промпт модели.
+          additionalProperties:
+            type: string
+    HistoryMessage:
+      type: object
+      required: [role, content]
+      properties:
+        role:
+          type: string
+          enum: [user, assistant]
+          description: Системные промпты и внутренние tool-сообщения формирует Python.
+        content:
+          type: string
+          maxLength: 8000
+    ExecutionContext:
+      type: object
+      required: [run_token]
+      properties:
+        run_token:
+          type: string
+          minLength: 1
+          writeOnly: true
+          description: |
+            Секретный короткоживущий токен Go для MCP. Передаётся кодом
+            клиента, не моделью. Случайный opaque-токен, TTL 180 с.
+            Python не декодирует токен. Не логировать тело запроса целиком.
+    ChatResponse:
+      type: object
+      required: [version, request_id, reply, actions, sources, error]
+      properties:
+        version:
+          type: string
+          enum: ['1']
+        request_id:
+          type: string
+          minLength: 1
+          description: Совпадает с request_id исходного обращения.
+        reply:
+          type: string
+          minLength: 1
+          description: Итоговый текст для пользователя, в том числе при контролируемой ошибке.
+        actions:
+          type: array
+          description: |
+            Только сохранённые Go действия с реальным id. Отклонённый
+            prepare_action без action_id не создаёт карточку или SSE action.
+          items:
+            $ref: '#/components/schemas/Action'
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/Source'
+        error:
+          $ref: '#/components/schemas/NullableAgentError'
+    Action:
+      type: object
+      description: |
+        Отражение результата MCP, а не распоряжение выполнить операцию.
+        Go сверяет карточку с сохранённым действием. Для actions.id
+        используется стабильный action_id из Go; агент не придумывает ID.
+        kind — бизнес-операция, tool — инструмент её исполнения execute_action.
+        Поля копируются из structuredContent.action результата MCP.
+        Сценарные схемы args/result будут описаны в контрактах инструментов.
+      required: [id, tool, kind, args, status, result]
+      properties:
+        id:
+          type: string
+          minLength: 1
+        tool:
+          type: string
+          enum: [execute_action]
+          description: Инструмент исполнения; needs_confirmation не означает его вызов.
+        kind:
+          type: string
+          minLength: 1
+          description: Тип бизнес-операции из реестра Go, например demo_action в тесте.
+        args:
+          type: object
+          additionalProperties: true
+          description: |
+            Нормализованные Go параметры, разрешённые для показа пользователю.
+            Секреты и служебные поля не возвращаются; полный набор для
+            исполнения хранится в Go. Агент не восстанавливает args из промпта.
+        status:
+          type: string
+          enum: [needs_confirmation, running, done, denied, failed, unknown]
+          description: |
+            done — операция выполнена, но созданная заявка может ждать согласования.
+            failed — подтверждённый сбой операции; таймаут сам по себе его не доказывает.
+            unknown — исход неизвестен; требуется сверка состояния в Go.
+            running — Go уже исполняет действие; второй запуск не производится.
+        result:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: Безопасный результат инструмента; null, если результата ещё нет.
+    Source:
+      type: object
+      description: Метаданные разрешённых результатов RAG; ссылки не генерируются моделью.
+      required: [id, title, url, snippet, is_test_data]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          description: Стабильный ID фрагмента в формате document_id#chunk_id.
+        title:
+          type: string
+          minLength: 1
+        url:
+          type: string
+          format: uri
+          nullable: true
+          description: Ссылка, доступная пользователю; null при отсутствии ссылки.
+        snippet:
+          type: string
+          minLength: 1
+        is_test_data:
+          type: boolean
+          description: true для тестовых инструкций; frontend показывает эту пометку.
+    StatusEvent:
+      type: object
+      required: [version, request_id, stage]
+      properties:
+        version:
+          type: string
+          enum: ['1']
+        request_id:
+          type: string
+          minLength: 1
+        stage:
+          type: string
+          enum: [accepted, retrieving, thinking, calling_tool]
+          description: Фактический этап кода, не рассуждения модели и не проценты готовности.
+    ActionEvent:
+      type: object
+      required: [version, request_id, action]
+      properties:
+        version:
+          type: string
+          enum: ['1']
+        request_id:
+          type: string
+          minLength: 1
+        action:
+          $ref: '#/components/schemas/Action'
+    NullableAgentError:
+      type: object
+      nullable: true
+      required: [code, message, retryable]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          example: llm_timeout
+        message:
+          type: string
+          minLength: 1
+          description: Безопасное описание сбоя без внутренних секретов.
+        retryable:
+          type: boolean
+          description: |
+            Допускает попытку восстановления. Не разрешает автоматически
+            повторять бизнес-действия или создавать их заново с другими ID.
+    ErrorResponse:
+      type: object
+      description: |
+        Ошибка HTTP-уровня без итогового ответа агента.
+        Схема error повторяет поля NullableAgentError, но null здесь запрещён.
+        При нечитаемом запросе request_id = null.
+        Go также обрабатывает сетевые ошибки и не-JSON ответы прокси.
+      required: [request_id, error]
+      properties:
+        request_id:
+          type: string
+          minLength: 1
+          nullable: true
+        error:
+          type: object
+          required: [code, message, retryable]
+          properties:
+            code:
+              type: string
+              minLength: 1
+              example: invalid_request
+            message:
+              type: string
+              minLength: 1
+            retryable:
+              type: boolean

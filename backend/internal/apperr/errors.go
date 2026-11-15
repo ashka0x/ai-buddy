@@ -20,4 +20,10 @@ var (
 
 	// ErrMethodNotAllowed — метод не поддерживается.
 	ErrMethodNotAllowed = errors.New("method not allowed")
+
+	// ErrUnavailable — необходимый внешний сервис недоступен.
+	ErrUnavailable = errors.New("service unavailable")
+
+	// ErrPayloadTooLarge - тело запроса слишком большое
+	ErrPayloadTooLarge = errors.New("payload too large")
 )

@@ -83,7 +83,10 @@ func statusFromError(err error) int {
 		return http.StatusForbidden
 	case errors.Is(err, apperr.ErrMethodNotAllowed):
 		return http.StatusMethodNotAllowed
-
+	case errors.Is(err, apperr.ErrUnavailable):
+		return http.StatusServiceUnavailable
+	case errors.Is(err, apperr.ErrPayloadTooLarge):
+		return http.StatusRequestEntityTooLarge
 	default:
 		return http.StatusInternalServerError
 	}
@@ -103,6 +106,10 @@ func codeFromStatus(status int) string {
 		return "permission_denied"
 	case http.StatusMethodNotAllowed:
 		return "method_not_allowed"
+	case http.StatusServiceUnavailable:
+		return "service_unavailable"
+	case http.StatusRequestEntityTooLarge:
+		return "payload_too_large"
 	default:
 		return "internal_error"
 	}
