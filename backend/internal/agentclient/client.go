@@ -1,3 +1,5 @@
+// Package agentclient реализует HTTP-контракт Go → Python для JSON и SSE.
+// Клиент проверяет формат ответа; доступ к данным и действиям проверяют Go-сервисы.
 package agentclient
 
 import (

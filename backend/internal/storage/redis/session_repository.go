@@ -39,6 +39,8 @@ func sessionKey(tokenHash [32]byte) string {
 	return "session:" + hex.EncodeToString(tokenHash[:])
 }
 
+// SaveSession создаёт запись и устанавливает абсолютный срок истечения одной
+// командой Redis. NX не позволяет перезаписать существующую сессию при совпадении ключа.
 func (r *SessionRepository) SaveSession(ctx context.Context, session auth.Session) error {
 	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
 	defer cancel()

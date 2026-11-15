@@ -17,7 +17,8 @@ import (
 
 const RunTokenTTL = 180 * time.Second
 
-// Scope задаёт доверенный код Go после проверки пользователя и диалога.
+// RunScope ограничивает доступ агента одним пользователем, диалогом, обращением
+// и набором инструментов. Его задаёт Go после проверки доступа к диалогу.
 type RunScope struct {
 	UserID         string
 	ConversationID string
@@ -37,6 +38,9 @@ type RunTokenRepository interface {
 	DeleteRunToken(context.Context, [32]byte) error
 }
 
+// RunTokenService выдаёт отдельный от пользовательской сессии токен для MCP.
+// Токен действует 180 секунд без продления; вызывающий код должен отозвать его
+// после обращения к агенту.
 type RunTokenService struct {
 	repo RunTokenRepository
 	now  func() time.Time

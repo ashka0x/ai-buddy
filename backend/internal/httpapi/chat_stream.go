@@ -30,6 +30,9 @@ func (h *ChatHandler) SendStream(w http.ResponseWriter, r *http.Request) {
 	h.serveStream(w, r, user, message, 15*time.Second)
 }
 
+// serveStream выполняет обращение к агенту в отдельной горутине, но пишет в HTTP
+// только из горутины обработчика. До первого события ошибки остаются обычными
+// HTTP-ответами; после открытия потока передаются как SSE-события.
 func (h *ChatHandler) serveStream(w http.ResponseWriter, r *http.Request, user auth.User, message string, heartbeat time.Duration) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()

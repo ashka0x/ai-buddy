@@ -121,6 +121,8 @@ func (s *Service) Login(ctx context.Context, login string, password string) (Log
 	}, nil
 }
 
+// Authenticate проверяет сессию и заново читает пользователя, чтобы изменения
+// роли или команды учитывались без перевыпуска сессии. Срок сессии не продлевается.
 func (s *Service) Authenticate(ctx context.Context, token string) (User, error) {
 	tokenHash, err := sessionTokenHash(token)
 	if err != nil {

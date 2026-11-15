@@ -95,6 +95,8 @@ func (r *ConversationRepository) FindConversation(
 	return conversation, nil
 }
 
+// RecentMessages возвращает последние MaxHistoryMessages в хронологическом
+// порядке. Чужой и отсутствующий диалоги одинаково возвращают ErrNotFound.
 func (r *ConversationRepository) RecentMessages(
 	ctx context.Context,
 	conversationID, ownerID string,
@@ -175,6 +177,8 @@ func (r *ConversationRepository) RecentMessages(
 	return messages, nil
 }
 
+// SaveExchange записывает сообщение пользователя, ответ агента и время обновления
+// диалога одной транзакцией, чтобы в истории не оставалась половина обмена.
 func (r *ConversationRepository) SaveExchange(
 	ctx context.Context,
 	conversationID, ownerID string,

@@ -13,6 +13,8 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 )
 
+// RunTokenRepository хранит полномочия агента отдельно от пользовательских сессий.
+// Срок истечения задаётся при записи; чтение токена его не продлевает.
 type RunTokenRepository struct {
 	client       *goredis.Client
 	queryTimeout time.Duration

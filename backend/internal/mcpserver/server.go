@@ -1,3 +1,5 @@
+// Package mcpserver предоставляет Python-агенту инструменты Go через MCP.
+// Пользователь определяется по run_token, а не по аргументам инструмента.
 package mcpserver
 
 import (
@@ -29,6 +31,8 @@ type currentUser struct {
 	TeamID *string `json:"team_id"`
 }
 
+// NewHandler проверяет run_token для каждого HTTP-запроса и повторно при вызове
+// инструмента, чтобы учесть отзыв или истечение токена после входной проверки.
 func NewHandler(tokens RunTokens, users Users) http.Handler {
 	transport := mcp.NewStreamableHTTPHandler(
 		func(r *http.Request) *mcp.Server {

@@ -1,3 +1,5 @@
+// Package chat проверяет доступ к диалогам, вызывает Python-агента
+// и сохраняет историю независимо от способа доставки ответа: JSON или SSE.
 package chat
 
 import (
@@ -54,6 +56,9 @@ type RunTokens interface {
 	Revoke(context.Context, string) error
 }
 
+// Service управляет полным обращением к агенту: история, run_token и сохранение ответа.
+// Одновременно допускается одно обращение на диалог; блокировка действует
+// только в пределах этого экземпляра сервиса, а не между процессами Go.
 type Service struct {
 	conversations ConversationRepository
 	agent         Agent
@@ -112,6 +117,8 @@ func (s *Service) Send(
 	)
 }
 
+// send объединяет проверки и сохранение для JSON и SSE. Ответ возвращается
+// только после записи пары сообщений; run_token отзывается при любом исходе.
 func (s *Service) send(
 	ctx context.Context,
 	user auth.User,
@@ -207,8 +214,8 @@ func (s *Service) send(
 		)
 	}
 
-	// В этом блоке разрешён только get_current_user.
-	// Бизнес-действия подключим вместе с их проверкой и хранением.
+	// Карточки действий нельзя передавать клиенту без проверки и сохранения в Go.
+	// Пока агенту разрешён только get_current_user, любой action отклоняется.
 	if len(response.Actions) != 0 {
 		return agentclient.Response{}, fmt.Errorf(
 			"agent returned unsupported actions: %w",
