@@ -1,1 +1,867 @@
-# API бэкенда для фронтенда
+openapi: 3.0.3
+info:
+  title: AI-buddy Backend API
+  version: 1.0.0
+  description: |
+    HTTP-контракт Frontend -> Go Backend по текущей реализации.
+    Go -> Python описан в agent-api.yaml. MCP /mcp предназначен для Python
+    и не входит в frontend API. Бизнес-действия и подтверждения ещё не подключены.
+
+    Пользователь входит под заранее созданной тестовой учётной записью. Сервер выдаёт
+    непрозрачный Bearer-токен сессии, не JWT. На защищённых маршрутах пользователь
+    определяется только по сессии. Поля user_id/owner_id/role/team_id/run_token в запросах не нужны.
+    Чужой и отсутствующий диалог возвращают одинаковый 404.
+
+    Формат выбирается маршрутом: /messages — JSON, /messages/stream — SSE.
+    Accept не переключает эти маршруты. Пустые коллекции возвращаются как [], не null.
+
+    X-Request-ID ответа — UUID корреляции; в ошибках и ответах чата есть request_id.
+    Это не ключ идемпотентности. После обрыва не повторяйте POST автоматически:
+    ответ мог быть сохранён до потери соединения. Перечитайте историю диалога.
+
+    Для браузера Origin должен быть включён в CORS_ALLOWED_ORIGINS. Разрешены
+    Authorization и Content-Type; X-Request-ID ответа доступен браузеру. Отправка
+    собственного X-Request-ID через cross-origin CORS сейчас не разрешена.
+    Отказ CORS preflight может быть текстовым и не использует ErrorResponse.
+
+    Истёкшая/отсутствующая/отозванная сессия на защищённом маршруте — 401.
+    Недоступность Redis — 503; внутренний сбой — 500. У 503 retryable не всегда true.
+    Логику клиента связывают с code; message предназначен для показа.
+
+    Все примеры синтетические. Документ не подтверждает успешный запуск полной
+    интеграции с настоящим Python-агентом.
+servers:
+- url: http://localhost:8080
+  description: Локальный Go Backend
+tags:
+- name: Health
+  description: Доступность HTTP-процесса
+- name: Auth
+  description: Вход, текущий пользователь и выход
+- name: Conversations
+  description: Диалоги и история
+- name: Chat
+  description: Отправка сообщения в JSON или SSE
+security:
+- SessionBearer: []
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Проверить доступность HTTP-процесса
+      description: Не проверяет PostgreSQL, Redis или Python; это не readiness probe.
+      security: []
+      responses:
+        '200':
+          description: HTTP-процесс отвечает
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: ok
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Войти и получить пользовательскую сессию
+      description: |
+        Логин обрезается по краям: 1–128 байт UTF-8 после TrimSpace. Пароль: 1–1024 байта UTF-8, без обрезки.
+        Неизвестный логин и неверный пароль дают одинаковый 401. Тело не больше 16 KiB;
+        неизвестные поля и второй JSON-объект запрещены. Время действия определяется
+        expires_at; по умолчанию TTL — 12 часов. Регистрация и корпоративный SSO не реализованы.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              login: intern1
+              password: example-password
+      responses:
+        '200':
+          description: Сессия создана; токен возвращается только при входе
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+              example:
+                access_token: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+                token_type: Bearer
+                expires_at: '2026-11-16T12:00:00Z'
+                user:
+                  id: u-1
+                  role: intern
+                  team_id: team-a
+        '400':
+          $ref: '#/components/responses/InvalidArgument'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/OtherError'
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentUser
+      summary: Получить пользователя текущей сессии
+      responses:
+        '200':
+          description: Проверенный текущий пользователь
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              example:
+                id: u-1
+                role: intern
+                team_id: team-a
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Отозвать переданный токен сессии
+      description: |
+        Удаляется только переданная сессия; другие продолжают работать. Тело не требуется.
+        Повторный выход, неизвестный или истёкший токен корректного формата возвращает 204:
+        наличие сессии перед удалением не проверяется. Отсутствующий, неоднозначный или
+        некорректный по формату Bearer-токен — 401.
+      responses:
+        '204':
+          description: Сессия удалена или уже отсутствует; тело ответа пустое
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/conversations:
+    get:
+      tags: [Conversations]
+      operationId: listConversations
+      summary: Получить последние диалоги пользователя
+      description: 'Не более 50 диалогов, порядок updated_at DESC, id DESC. Пустой список — conversations: []. Пагинации
+        и query-параметров нет.'
+      responses:
+        '200':
+          description: Диалоги текущего пользователя
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationList'
+              example:
+                conversations:
+                - id: 123e4567-e89b-42d3-a456-426614174000
+                  created_at: '2026-11-16T00:00:00Z'
+                  updated_at: '2026-11-16T00:01:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/RequestTimeout'
+    post:
+      tags: [Conversations]
+      operationId: createConversation
+      summary: Создать пустой диалог
+      description: Владелец определяется по сессии. Тело запроса не требуется.
+      responses:
+        '201':
+          description: Диалог создан
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+              example:
+                id: 123e4567-e89b-42d3-a456-426614174000
+                created_at: '2026-11-16T00:00:00Z'
+                updated_at: '2026-11-16T00:01:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/RequestTimeout'
+  /api/conversations/{id}/messages:
+    parameters:
+    - $ref: '#/components/parameters/ConversationID'
+    get:
+      tags: [Conversations]
+      operationId: getConversationMessages
+      summary: Получить последние сообщения своего диалога
+      description: |
+        Не более 20 последних сообщений в порядке ID от старых к новым.
+        Это не полная история; пагинации пока нет. Свой пустой диалог — 200 с messages: [].
+        Чужой и отсутствующий — 404. У старых сообщений request_id и error могут быть null, sources — [].
+      responses:
+        '200':
+          description: Сообщения с сохранёнными источниками и ошибкой
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageList'
+              example:
+                messages:
+                - id: 1
+                  role: user
+                  content: Где найти инструкцию для стажёра?
+                  created_at: '2026-11-16T00:01:00Z'
+                  request_id: 223e4567-e89b-42d3-a456-426614174000
+                  sources: []
+                  error: null
+                - id: 2
+                  role: assistant
+                  content: Начните с тестовой инструкции по адаптации.
+                  created_at: '2026-11-16T00:01:00Z'
+                  request_id: 223e4567-e89b-42d3-a456-426614174000
+                  sources:
+                  - id: onboarding#intro
+                    title: Тестовая инструкция по адаптации
+                    url: null
+                    snippet: Первый шаг — ознакомиться с командой.
+                    is_test_data: true
+                  error: null
+        '400':
+          $ref: '#/components/responses/InvalidArgument'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/RequestTimeout'
+    post:
+      tags: [Chat]
+      operationId: sendMessage
+      summary: Отправить сообщение и дождаться итогового JSON
+      description: |
+        В теле только message: непробельный текст, максимум 8000 Unicode-символов.
+        Лимит тела — 1 MiB; неизвестные поля запрещены. Историю и user context собирает Go.
+        Одновременно обрабатывается одно сообщение на диалог в пределах Go-процесса;
+        второй запрос в занятый диалог — 409. Разные диалоги могут работать параллельно.
+        HTTP 200 может содержать контролируемую ошибку агента в поле error — проверьте её.
+        Нештатный ответ или недоступный Python — 503. Ожидание Python по умолчанию — 130 секунд.
+        Перед успешным ответом Go сохраняет user/assistant одной транзакцией.
+        При отключении браузера после получения ответа Python Go пытается завершить сохранение
+        с отдельным ограниченным таймаутом. После обрыва перечитайте историю, не повторяйте POST автоматически.
+      requestBody:
+        $ref: '#/components/requestBodies/Message'
+      responses:
+        '200':
+          description: Сохранённый итоговый ответ, включая nullable error
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatResponse'
+              examples:
+                success:
+                  value:
+                    request_id: 223e4567-e89b-42d3-a456-426614174000
+                    reply: Начните с тестовой инструкции по адаптации.
+                    sources:
+                    - id: onboarding#intro
+                      title: Тестовая инструкция по адаптации
+                      url: null
+                      snippet: Первый шаг — ознакомиться с командой.
+                      is_test_data: true
+                    error: null
+                controlledError:
+                  summary: Контролируемая ошибка остаётся HTTP 200
+                  value:
+                    request_id: 223e4567-e89b-42d3-a456-426614174000
+                    reply: Модель не ответила. Попробуйте позже.
+                    sources: []
+                    error:
+                      code: llm_timeout
+                      message: Модель не ответила. Попробуйте позже.
+                      retryable: true
+        '400':
+          $ref: '#/components/responses/InvalidArgument'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ConversationBusy'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/RequestTimeout'
+  /api/conversations/{id}/messages/stream:
+    parameters:
+    - $ref: '#/components/parameters/ConversationID'
+    post:
+      tags: [Chat]
+      operationId: streamMessage
+      summary: Отправить сообщение и читать SSE
+      description: |
+        Те же тело, сессия и проверки владельца/занятости, что у JSON-маршрута.
+        Frontend читает POST через fetch и поток ответа, а не через EventSource.
+        До открытия потока ошибки возвращаются обычным HTTP JSON. После открытия HTTP-статус
+        уже 200: нештатный сбой передаётся событием error с code=stream_failed, retryable=false.
+        Первый status accepted отправляется после проверки владельца, захвата диалога и выдачи run_token.
+        Далее идут статусы работы. final отправляется после успешного сохранения сообщений;
+        контролируемая ошибка агента также передаётся в final.error.
+        Штатно поток завершается одним final либо error. Обрыв без них — незавершённый ответ.
+        Каждые 15 секунд без событий после открытия потока — комментарий : ping и пустая строка.
+        Токены текста не стримятся, события action сейчас не поддерживаются. Отключение
+        браузера отменяет upstream-запрос и запускает очистку run_token.
+        Автоматического reconnect/replay нет; восстановление — чтение истории.
+      requestBody:
+        $ref: '#/components/requestBodies/Message'
+      x-sse-events:
+        status:
+          $ref: '#/components/schemas/StatusEvent'
+        final:
+          $ref: '#/components/schemas/ChatResponse'
+        error:
+          $ref: '#/components/schemas/StreamErrorResponse'
+      x-sse-heartbeat-seconds: 15
+      responses:
+        '200':
+          description: Поток status, затем final либо error. Heartbeat — SSE-комментарий.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-cache]
+            X-Accel-Buffering:
+              schema:
+                type: string
+                enum: ['no']
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              examples:
+                success:
+                  value: |+
+                    event: status
+                    data: {"version":"1","request_id":"223e4567-e89b-42d3-a456-426614174000","stage":"accepted"}
+
+                    event: status
+                    data: {"version":"1","request_id":"223e4567-e89b-42d3-a456-426614174000","stage":"thinking"}
+
+                    : ping
+
+                    event: final
+                    data: {"request_id":"223e4567-e89b-42d3-a456-426614174000","reply":"Начните с тестовой инструкции по адаптации.","sources":[{"id":"onboarding#intro","title":"Тестовая инструкция по адаптации","url":null,"snippet":"Первый шаг — ознакомиться с командой.","is_test_data":true}],"error":null}
+
+                interrupted:
+                  value: |+
+                    event: status
+                    data: {"version":"1","request_id":"223e4567-e89b-42d3-a456-426614174000","stage":"accepted"}
+
+                    event: error
+                    data: {"error":{"code":"stream_failed","message":"response stream interrupted","retryable":false},"request_id":"223e4567-e89b-42d3-a456-426614174000"}
+
+        '400':
+          $ref: '#/components/responses/InvalidArgument'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ConversationBusy'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/RequestTimeout'
+components:
+  securitySchemes:
+    SessionBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: |
+        access_token из POST /api/auth/login. Authorization: Bearer <access_token>.
+        Не JWT, не служебный токен Python и не run_token.
+        Не передавать токен в URL, логи, сообщения или историю диалога.
+  parameters:
+    ConversationID:
+      name: id
+      in: path
+      required: true
+      description: UUID своего диалога. Чужой и отсутствующий ID не различаются.
+      schema:
+        type: string
+        format: uuid
+      example: 123e4567-e89b-42d3-a456-426614174000
+  headers:
+    RequestID:
+      description: UUID корреляции запроса; не ключ идемпотентности.
+      schema:
+        type: string
+        format: uuid
+    NoStore:
+      description: Пользовательский ответ не должен сохраняться в кэше.
+      schema:
+        type: string
+        enum: [no-store]
+  requestBodies:
+    Message:
+      required: true
+      description: JSON не больше 1 MiB; единственное поле — message.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MessageRequest'
+          example:
+            message: Где найти инструкцию для стажёра?
+  schemas:
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [login, password]
+      properties:
+        login:
+          type: string
+          minLength: 1
+          description: После TrimSpace непустой, максимум 128 байт UTF-8.
+          x-max-utf8-bytes-after-trim: 128
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 1
+          maxLength: 1024
+          description: Максимум 1024 байта UTF-8; пробелы не обрезаются.
+          x-max-utf8-bytes: 1024
+    LoginResponse:
+      type: object
+      additionalProperties: false
+      required: [access_token, token_type, expires_at, user]
+      properties:
+        access_token:
+          type: string
+          minLength: 43
+          maxLength: 43
+          pattern: ^[A-Za-z0-9_-]{43}$
+          description: Непрозрачный токен сессии; не JWT. Не выводить в логи.
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_at:
+          type: string
+          format: date-time
+        user:
+          $ref: '#/components/schemas/User'
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, role, team_id]
+      properties:
+        id:
+          type: string
+          description: ID пользователя, например u-1; не UUID.
+        role:
+          type: string
+          enum: [intern, mentor, admin]
+        team_id:
+          type: string
+          nullable: true
+    Conversation:
+      type: object
+      additionalProperties: false
+      required: [id, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ConversationList:
+      type: object
+      additionalProperties: false
+      required: [conversations]
+      properties:
+        conversations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Conversation'
+          maxItems: 50
+    MessageRequest:
+      type: object
+      additionalProperties: false
+      required: [message]
+      properties:
+        message:
+          type: string
+          minLength: 1
+          maxLength: 8000
+          description: Непустое после TrimSpace; максимум 8000 Unicode-символов.
+    Message:
+      type: object
+      additionalProperties: false
+      required: [id, role, content, created_at, request_id, sources, error]
+      properties:
+        id:
+          type: integer
+          format: int64
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        request_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: ID обращения, создавшего сообщение; null у старых записей.
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/Source'
+        error:
+          $ref: '#/components/schemas/AgentError'
+    MessageList:
+      type: object
+      additionalProperties: false
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+          maxItems: 20
+    ChatResponse:
+      type: object
+      additionalProperties: false
+      required: [request_id, reply, sources, error]
+      properties:
+        request_id:
+          type: string
+          format: uuid
+        reply:
+          type: string
+          minLength: 1
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/Source'
+        error:
+          $ref: '#/components/schemas/AgentError'
+      description: JSON-ответ и data события final. Полей actions и version в публичном ответе нет.
+    Source:
+      type: object
+      additionalProperties: false
+      required: [id, title, url, snippet, is_test_data]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        url:
+          type: string
+          nullable: true
+          description: Ссылка из ответа агента или null; Go не генерирует ссылки.
+        snippet:
+          type: string
+        is_test_data:
+          type: boolean
+          description: При true интерфейс показывает пометку о тестовых материалах.
+    AgentError:
+      type: object
+      additionalProperties: false
+      required: [code, message, retryable]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        retryable:
+          type: boolean
+      nullable: true
+      description: 'Контролируемая ошибка агента или null. Текущие коды: llm_timeout, llm_unavailable, step_limit,
+        tool_error, tool_outcome_unknown, run_timeout. Не превращается в HTTP-ошибку; retryable не разрешает автоматический
+        повтор POST.'
+    StatusEvent:
+      type: object
+      additionalProperties: false
+      required: [version, request_id, stage]
+      properties:
+        version:
+          type: string
+          enum: ['1']
+        request_id:
+          type: string
+          format: uuid
+        stage:
+          type: string
+          enum: [accepted, retrieving, thinking, calling_tool]
+          description: Этап работы кода, не проценты готовности и не рассуждения модели.
+    ErrorBody:
+      type: object
+      additionalProperties: false
+      required: [code, message, retryable]
+      properties:
+        code:
+          type: string
+          enum: [invalid_argument, unauthorized, permission_denied, not_found, conflict, conversation_busy, payload_too_large,
+            internal_error, service_unavailable, request_timeout, method_not_allowed]
+        message:
+          type: string
+        retryable:
+          type: boolean
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorBody'
+        request_id:
+          type: string
+          format: uuid
+    StreamErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [request_id, error]
+      properties:
+        request_id:
+          type: string
+          format: uuid
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, retryable]
+          properties:
+            code:
+              type: string
+              enum: [stream_failed]
+            message:
+              type: string
+            retryable:
+              type: boolean
+              enum: [false]
+  responses:
+    InvalidArgument:
+      description: '400 invalid_argument: неверный JSON, Content-Type, UUID или содержимое запроса.'
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: invalid_argument
+              message: invalid message request
+              retryable: false
+            request_id: 223e4567-e89b-42d3-a456-426614174000
+    Unauthorized:
+      description: '401 unauthorized: неверные учётные данные или недопустимая сессия.'
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        WWW-Authenticate:
+          schema:
+            type: string
+            enum: [Bearer]
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: unauthorized
+              message: authentication required
+              retryable: false
+            request_id: 223e4567-e89b-42d3-a456-426614174000
+    NotFound:
+      description: '404 not_found: диалог отсутствует или принадлежит другому пользователю.'
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ConversationBusy:
+      description: '409 conversation_busy: в этом диалоге уже обрабатывается сообщение.'
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: conversation_busy
+              message: conversation is busy
+              retryable: false
+            request_id: 223e4567-e89b-42d3-a456-426614174000
+    PayloadTooLarge:
+      description: '413 payload_too_large: тело превышает лимит маршрута.'
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalError:
+      description: '500 internal_error: внутренняя ошибка без раскрытия причины.'
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ServiceUnavailable:
+      description: |
+        503 service_unavailable: Redis или агент недоступен либо ответ агента нештатный.
+        При ошибке агента в chat handler retryable=true; при сбое Redis во время входа
+        или проверки сессии retryable=false. Клиент читает поле из ответа.
+        На SSE-маршруте этот HTTP-ответ возможен только до открытия потока.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            agent:
+              value:
+                error:
+                  code: service_unavailable
+                  message: service temporarily unavailable
+                  retryable: true
+                request_id: 223e4567-e89b-42d3-a456-426614174000
+            sessionStorage:
+              value:
+                error:
+                  code: service_unavailable
+                  message: internal server error
+                  retryable: false
+                request_id: 223e4567-e89b-42d3-a456-426614174000
+    RequestTimeout:
+      description: '504 request_timeout: истёк таймаут обработки до отправки ответа.'
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: request_timeout
+              message: request timed out
+              retryable: false
+            request_id: 223e4567-e89b-42d3-a456-426614174000
+    OtherError:
+      description: Иная JSON-ошибка API, включая редкий conflict при создании сессии.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'

@@ -4,6 +4,9 @@
 Дополнительное согласование перечисленных деталей не требуется.
 
 - `agent-api.yaml` — OpenAPI 3.0.3, контракт Go -> Python, версия документа 1.0.1.
+- `backend-api.yaml` — OpenAPI 3.0.3, Frontend -> Go, версия документа 1.0.0:
+  пользовательские сессии, диалоги, история, JSON-чат и SSE по текущему коду.
+  Маршруты бизнес-действий пока не включены.
 - `backend-agent-decisions.md` — правила взаимодействия, авторизация, подтверждение,
   доступ к RAG, лимиты, ошибки и порядок интеграции. Этот файл можно отправить
   AI-разработчику вместе с YAML.
@@ -16,7 +19,7 @@
 | Граница | Где описываем |
 |---|---|
 | Go -> Python | `agent-api.yaml`: Python — сервер, Go — клиент |
-| Frontend -> Go | Будущий отдельный `backend-api.yaml` |
+| Frontend -> Go | `backend-api.yaml`: Go — сервер, браузер — клиент |
 | Python -> Go через MCP | Общие правила в `backend-agent-decisions.md`, схемы сценарных аргументов добавляем после появления сценария |
 
 Протокол MCP реализует SDK; вручную описывать его как REST API не нужно.
@@ -28,12 +31,16 @@
 - `openapi` — версия формата спецификации, не версия Python или MCP.
 - `info.version` — версия документа, `version: '1'` в JSON — версия сообщений.
 - `paths./chat.post` — операция Python-сервиса.
+- В `backend-api.yaml` поля `paths` описывают frontend-маршруты Go;
+  JSON `/messages` и SSE `/messages/stream` — разные операции.
 - `requestBody` — тело запроса Go.
 - `responses` — HTTP-статусы и форматы ответов Python.
 - `components.schemas` — общие типы данных.
 - `$ref` — ссылка на схему внутри этого файла.
 - `required` — поле присутствует обязательно; `nullable: true` разрешает `null`.
 - `securitySchemes` — служебная авторизация Go -> Python.
+- В `backend-api.yaml` схема `SessionBearer` — пользовательская сессия;
+  она не взаимозаменяема со служебным токеном или `run_token`.
 - `x-sse-events` — схемы JSON в поле data событий SSE; это расширение OpenAPI,
   обработчик SSE реализуем вручную.
 
