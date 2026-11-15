@@ -3,7 +3,7 @@ export
 
 .DEFAULT_GOAL := help
 
-.PHONY: run migrate-create migrate-up migrate-down migrate-version \
+.PHONY: run seed-demo migrate-create migrate-up migrate-down migrate-version \
         env-port-forward env-port-close
 
 run: export POSTGRES_HOST := localhost
@@ -12,6 +12,11 @@ run: export AGENT_BASE_URL := http://localhost:8000
 
 run: ## Запустить Go локально; нужны хранилища и port-forwarder
 	@$(MAKE) -C backend run
+
+seed-demo: migrate-up ## Добавить две тестовые учётки для локального демо
+	docker compose exec -T postgres sh -c \
+		'psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' \
+		< backend/testdata/demo_users.sql
 
 migrate-create: ## Создать пару файлов миграции
 	@[ -n "$(name)" ] || \
@@ -61,8 +66,8 @@ backend-logs: ## Смотреть логи Go backend
 	docker compose logs --follow --tail=100 api
 
 
-.PHONY: build test fmt fmt-check vet check race coverage coverage-html \
-        test-postgres test-mcp-python
+.PHONY: build test fmt fmt-check vet check race coverage coverage-html coverage-postgres coverage-check \
+        test-postgres test-mcp-python test-http
 
 build: ## Собрать Go-бинарник локально
 test: ## Запустить Go-тесты без внешних сервисов
@@ -73,14 +78,18 @@ check: ## Проверить форматирование, vet и тесты
 race: ## Запустить Go-тесты с детектором гонок
 coverage: ## Посчитать покрытие Go-кода
 coverage-html: ## Создать HTML-отчёт покрытия
+coverage-postgres: ## Посчитать покрытие вместе с тестами настоящего PostgreSQL
+coverage-check: ## Проверить, что покрытие из coverage.out строго выше 80 процентов
 test-postgres: ## Проверить репозитории на настоящем PostgreSQL
 test-mcp-python: ## Проверить совместимость Python MCP SDK с Go
+test-http: ## Проверить запущенную связку с двумя тестовыми пользователями
 
-build test fmt fmt-check vet check race coverage coverage-html \
-test-postgres test-mcp-python:
+build test fmt fmt-check vet check race coverage coverage-html coverage-postgres coverage-check \
+test-postgres test-mcp-python test-http:
 	@$(MAKE) -C backend $@
 
 test-postgres: export POSTGRES_HOST := localhost
+coverage-postgres: export POSTGRES_HOST := localhost
 
 ## ---- help --------------------------------------------------------------
 

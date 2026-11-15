@@ -15,7 +15,7 @@ fmt:
 vet:
 	go vet ./...
 
-.PHONY: fmt-check check race coverage coverage-html
+.PHONY: fmt-check check race coverage coverage-html coverage-postgres coverage-check
 
 fmt-check:
 	@files="$$(gofmt -l .)" || exit 1; \
@@ -36,13 +36,20 @@ coverage:
 coverage-html: coverage
 	go tool cover -html=coverage.out -o coverage.html
 
-.PHONY: test-postgres test-mcp-python
+coverage-postgres:
+	TEST_POSTGRES_INTEGRATION=1 go test -tags=integration \
+		-coverpkg=./... -coverprofile=coverage.out ./...
+	go tool cover -func=coverage.out
+
+coverage-check:
+	python3 scripts/check_coverage.py coverage.out
+
+.PHONY: test-postgres test-mcp-python test-http
 
 test-postgres:
 	TEST_POSTGRES_INTEGRATION=1 go test \
 		-tags=integration \
 		./internal/storage/postgres \
-		-run '^Test(Conversation|Action)RepositoryIntegration$$' \
 		-count=1 -v
 
 test-mcp-python:
@@ -53,3 +60,8 @@ test-mcp-python:
 		./internal/mcpserver \
 		-run '^TestPythonMCPInterop$$' \
 		-count=1 -v
+
+test-http:
+	TEST_TECHNICAL_MINIMUM=1 go test \
+		-tags=integration ./integration \
+		-run '^TestTechnicalMinimumHTTP$$' -count=1 -v
