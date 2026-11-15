@@ -56,7 +56,7 @@ func (r *SessionRepository) SaveSession(ctx context.Context, session auth.Sessio
 	if err != nil {
 		return fmt.Errorf("encode session: %w", err)
 	}
-	
+
 	if !record.ExpiresAt.After(time.Now()) {
 		return fmt.Errorf("session expiry: %w", apperr.ErrInvalidArgument)
 	}
