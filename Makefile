@@ -1,14 +1,17 @@
-include .env
+-include .env
 export
+
+.DEFAULT_GOAL := help
 
 .PHONY: run migrate-create migrate-up migrate-down migrate-version \
         env-port-forward env-port-close
 
 run: export POSTGRES_HOST := localhost
 run: export REDIS_HOST := localhost
+run: export AGENT_BASE_URL := http://localhost:8000
 
-run:
-	$(MAKE) -C backend run
+run: ## Запустить Go локально; нужны хранилища и port-forwarder
+	@$(MAKE) -C backend run
 
 migrate-create: ## Создать пару файлов миграции
 	@[ -n "$(name)" ] || \
@@ -33,3 +36,57 @@ env-port-forward: ## Открыть порты сервисов окружени
 
 env-port-close: ## Остановить доступ к PostgreSQL и Redis с хоста
 	@docker compose stop port-forwarder
+
+
+.PHONY: backend-build backend-up backend-stop backend-logs docker-check env-down
+
+docker-check: ## Проверить конфигурацию Compose
+	docker compose config --quiet
+
+backend-build: ## Собрать образ Go backend
+	docker compose build api
+
+backend-up: ## Применить миграции и запустить Go с хранилищами
+	$(MAKE) backend-build
+	$(MAKE) migrate-up
+	docker compose up -d --wait api
+
+backend-stop: ## Остановить только Go backend
+	docker compose stop api
+
+env-down: ## Остановить всё окружение, сохранив данные
+	docker compose --profile db-access down
+
+backend-logs: ## Смотреть логи Go backend
+	docker compose logs --follow --tail=100 api
+
+
+.PHONY: build test fmt fmt-check vet check race coverage coverage-html \
+        test-postgres test-mcp-python
+
+build: ## Собрать Go-бинарник локально
+test: ## Запустить Go-тесты без внешних сервисов
+fmt: ## Отформатировать Go-код
+fmt-check: ## Проверить форматирование Go-кода
+vet: ## Выполнить статические проверки Go
+check: ## Проверить форматирование, vet и тесты
+race: ## Запустить Go-тесты с детектором гонок
+coverage: ## Посчитать покрытие Go-кода
+coverage-html: ## Создать HTML-отчёт покрытия
+test-postgres: ## Проверить репозитории на настоящем PostgreSQL
+test-mcp-python: ## Проверить совместимость Python MCP SDK с Go
+
+build test fmt fmt-check vet check race coverage coverage-html \
+test-postgres test-mcp-python:
+	@$(MAKE) -C backend $@
+
+test-postgres: export POSTGRES_HOST := localhost
+
+## ---- help --------------------------------------------------------------
+
+.PHONY: help
+
+help: ## Показать справку по командам
+	@echo "=== ai-buddy: доступные команды ==="
+	@echo ""
+	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
