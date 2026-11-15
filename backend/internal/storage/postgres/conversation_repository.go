@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -114,7 +115,10 @@ func (r *ConversationRepository) RecentMessages(
 			m.conversation_id::text,
 			m.role,
 			m.content,
-			m.created_at
+			m.created_at,
+			m.request_id::text,
+			m.sources,
+			m.agent_error
 		FROM ai_buddy.messages AS m
 		JOIN ai_buddy.conversations AS c
 			ON c.id = m.conversation_id
@@ -136,6 +140,7 @@ func (r *ConversationRepository) RecentMessages(
 
 	for rows.Next() {
 		var message chat.Message
+		var sourcesJSON, errorJSON []byte
 
 		if err := rows.Scan(
 			&message.ID,
@@ -143,10 +148,21 @@ func (r *ConversationRepository) RecentMessages(
 			&message.Role,
 			&message.Content,
 			&message.CreatedAt,
+			&message.RequestID,
+			&sourcesJSON,
+			&errorJSON,
 		); err != nil {
 			return nil, fmt.Errorf("scan recent message: %w", err)
 		}
 
+		if err := json.Unmarshal(sourcesJSON, &message.Sources); err != nil {
+			return nil, fmt.Errorf("decode message sources: %w", err)
+		}
+		if len(errorJSON) != 0 {
+			if err := json.Unmarshal(errorJSON, &message.Error); err != nil {
+				return nil, fmt.Errorf("decode message error: %w", err)
+			}
+		}
 		messages = append(messages, message)
 	}
 
@@ -162,10 +178,26 @@ func (r *ConversationRepository) RecentMessages(
 func (r *ConversationRepository) SaveExchange(
 	ctx context.Context,
 	conversationID, ownerID string,
-	userMessage, assistantMessage string,
+	userMessage string,
+	reply chat.AssistantReply,
 ) error {
 	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
 	defer cancel()
+
+	if reply.Sources == nil {
+		reply.Sources = []chat.Source{}
+	}
+	sourcesJSON, err := json.Marshal(reply.Sources)
+	if err != nil {
+		return fmt.Errorf("encode reply sources: %w", err)
+	}
+	var errorJSON []byte
+	if reply.Error != nil {
+		errorJSON, err = json.Marshal(reply.Error)
+		if err != nil {
+			return fmt.Errorf("encode reply error: %w", err)
+		}
+	}
 
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -193,23 +225,25 @@ func (r *ConversationRepository) SaveExchange(
 
 	const insertMessage = `
 		INSERT INTO ai_buddy.messages (
-			conversation_id, role, content
+			conversation_id, role, content, request_id, sources, agent_error
 		)
-		VALUES ($1, $2, $3)
+		VALUES ($1, $2, $3, $4, $5, $6)
 	`
 
 	messages := []struct {
-		role    string
-		content string
+		role                string
+		content             string
+		sources, agentError []byte
 	}{
-		{role: "user", content: userMessage},
-		{role: "assistant", content: assistantMessage},
+		{role: "user", content: userMessage, sources: []byte("[]")},
+		{role: "assistant", content: reply.Content, sources: sourcesJSON, agentError: errorJSON},
 	}
 
 	for _, message := range messages {
 		_, err := tx.Exec(
 			ctx, insertMessage,
 			conversationID, message.role, message.content,
+			reply.RequestID, message.sources, message.agentError,
 		)
 		if err != nil {
 			return fmt.Errorf(

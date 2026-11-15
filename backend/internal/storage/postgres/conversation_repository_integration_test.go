@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/ashka0x/ai-buddy/backend/internal/apperr"
 	"github.com/ashka0x/ai-buddy/backend/internal/config"
+	"github.com/ashka0x/ai-buddy/backend/internal/features/chat"
 	"github.com/google/uuid"
 )
 
@@ -76,14 +78,16 @@ func TestConversationRepositoryIntegration(t *testing.T) {
 	if _, err := repo.RecentMessages(ctx, a.ID, ownerB); !errors.Is(err, apperr.ErrNotFound) {
 		t.Fatal("foreign history lookup was accepted")
 	}
-	if err := repo.SaveExchange(ctx, a.ID, ownerB, "foreign question", "foreign answer"); !errors.Is(err, apperr.ErrNotFound) {
+	if err := repo.SaveExchange(ctx, a.ID, ownerB, "foreign question", chat.AssistantReply{RequestID: uuid.NewString(), Content: "foreign answer"}); !errors.Is(err, apperr.ErrNotFound) {
 		t.Fatal("foreign message write was accepted")
 	}
 	history, err := repo.RecentMessages(ctx, a.ID, ownerA)
 	if err != nil || history == nil || len(history) != 0 {
 		t.Fatalf("new conversation must have empty history: %v", err)
 	}
-	if err := repo.SaveExchange(ctx, a.ID, ownerA, "question", "answer"); err != nil {
+	requestID, sourceURL := uuid.NewString(), "https://example.test/docs"
+	sources := []chat.Source{{ID: "doc-1", Title: "Guide", URL: &sourceURL, Snippet: "Excerpt", IsTestData: true}}
+	if err := repo.SaveExchange(ctx, a.ID, ownerA, "question", chat.AssistantReply{RequestID: requestID, Content: "answer", Sources: sources}); err != nil {
 		t.Fatal(err)
 	}
 	history, err = repo.RecentMessages(ctx, a.ID, ownerA)
@@ -91,18 +95,30 @@ func TestConversationRepositoryIntegration(t *testing.T) {
 		history[0].Content != "question" || history[1].Content != "answer" || history[0].ID >= history[1].ID {
 		t.Fatalf("saved pair or chronological ordering is incorrect: %v", err)
 	}
+	for _, message := range history {
+		if message.RequestID == nil || *message.RequestID != requestID || message.Error != nil {
+			t.Fatalf("request correlation or empty error was lost: %+v", message)
+		}
+	}
+	if history[0].Sources == nil || len(history[0].Sources) != 0 || !reflect.DeepEqual(history[1].Sources, sources) {
+		t.Fatalf("source metadata did not survive storage: %+v", history)
+	}
+	savedHistory := history
 	before, err := repo.FindConversation(ctx, a.ID, ownerA)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Второй INSERT нарушает CHECK: первый INSERT и UPDATE должны откатиться.
-	if err := repo.SaveExchange(ctx, a.ID, ownerA, "must roll back", ""); err == nil {
+	if err := repo.SaveExchange(ctx, a.ID, ownerA, "must roll back", chat.AssistantReply{RequestID: uuid.NewString(), Content: ""}); err == nil {
 		t.Fatal("invalid assistant message was accepted")
 	}
 	history, err = repo.RecentMessages(ctx, a.ID, ownerA)
 	if err != nil || len(history) != 2 || history[0].Content != "question" || history[1].Content != "answer" {
 		t.Fatalf("failed exchange left partial messages: %v", err)
+	}
+	if !reflect.DeepEqual(history, savedHistory) {
+		t.Fatal("failed exchange changed stored metadata")
 	}
 	after, err := repo.FindConversation(ctx, a.ID, ownerA)
 	if err != nil || !after.UpdatedAt.Equal(before.UpdatedAt) {
@@ -111,7 +127,7 @@ func TestConversationRepositoryIntegration(t *testing.T) {
 
 	// Добавляем больше 20 сообщений и проверяем выбор последних, а не первых.
 	for i := range 12 {
-		if err := repo.SaveExchange(ctx, b.ID, ownerB, fmt.Sprintf("question-%02d", i), fmt.Sprintf("answer-%02d", i)); err != nil {
+		if err := repo.SaveExchange(ctx, b.ID, ownerB, fmt.Sprintf("question-%02d", i), chat.AssistantReply{RequestID: uuid.NewString(), Content: fmt.Sprintf("answer-%02d", i)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -128,4 +144,39 @@ func TestConversationRepositoryIntegration(t *testing.T) {
 			t.Fatalf("incorrect recent message at position %d", i)
 		}
 	}
+
+	t.Run("legacy and controlled-error metadata", func(t *testing.T) {
+		conversation, err := repo.CreateConversation(ctx, uuid.NewString(), ownerA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Старые записи не имеют request_id и используют default источников.
+		if _, err := pool.Exec(ctx, `INSERT INTO ai_buddy.messages (conversation_id, role, content) VALUES ($1, 'assistant', 'legacy answer')`, conversation.ID); err != nil {
+			t.Fatal(err)
+		}
+		failure := &chat.ReplyError{Code: "llm_timeout", Message: "Try later", Retryable: true}
+		runID := uuid.NewString()
+		if err := repo.SaveExchange(ctx, conversation.ID, ownerA, "another question", chat.AssistantReply{RequestID: runID, Content: "Try later", Error: failure}); err != nil {
+			t.Fatal(err)
+		}
+		messages, err := repo.RecentMessages(ctx, conversation.ID, ownerA)
+		if err != nil || len(messages) != 3 {
+			t.Fatalf("read legacy/error messages: count=%d error=%v", len(messages), err)
+		}
+		legacy, reply := messages[0], messages[2]
+		if legacy.RequestID != nil || legacy.Sources == nil || len(legacy.Sources) != 0 || legacy.Error != nil {
+			t.Fatalf("legacy defaults changed: %+v", legacy)
+		}
+		if reply.RequestID == nil || *reply.RequestID != runID || reply.Sources == nil || len(reply.Sources) != 0 || !reflect.DeepEqual(reply.Error, failure) {
+			t.Fatalf("controlled error did not survive storage: %+v", reply)
+		}
+		for _, query := range []string{
+			`UPDATE ai_buddy.messages SET sources = '{}'::jsonb WHERE id = $1`,
+			`UPDATE ai_buddy.messages SET agent_error = '[]'::jsonb WHERE id = $1`,
+		} {
+			if _, err := pool.Exec(ctx, query, reply.ID); err == nil {
+				t.Fatal("invalid metadata shape passed the database constraint")
+			}
+		}
+	})
 }

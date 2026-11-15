@@ -22,6 +22,13 @@ type ChatService interface {
 	Send(context.Context, auth.User, string, string) (agentclient.Response, error)
 	History(context.Context, auth.User, string) ([]chat.Message, error)
 	ListConversations(context.Context, auth.User) ([]chat.Conversation, error)
+	SendStream(
+		context.Context,
+		auth.User,
+		string,
+		string,
+		func(agentclient.StatusEvent) error,
+	) (agentclient.Response, error)
 }
 
 type ChatHandler struct {
@@ -120,19 +127,29 @@ func (h *ChatHandler) History(
 	}
 
 	type messageResponse struct {
-		ID        int64     `json:"id"`
-		Role      string    `json:"role"`
-		Content   string    `json:"content"`
-		CreatedAt time.Time `json:"created_at"`
+		ID        int64            `json:"id"`
+		Role      string           `json:"role"`
+		Content   string           `json:"content"`
+		CreatedAt time.Time        `json:"created_at"`
+		RequestID *string          `json:"request_id"`
+		Sources   []chat.Source    `json:"sources"`
+		Error     *chat.ReplyError `json:"error"`
 	}
 
 	messages := make([]messageResponse, 0, len(history))
 	for _, message := range history {
+		sources := message.Sources
+		if sources == nil {
+			sources = []chat.Source{}
+		}
 		messages = append(messages, messageResponse{
 			ID:        message.ID,
 			Role:      message.Role,
 			Content:   message.Content,
 			CreatedAt: message.CreatedAt,
+			RequestID: message.RequestID,
+			Sources:   sources,
+			Error:     message.Error,
 		})
 	}
 

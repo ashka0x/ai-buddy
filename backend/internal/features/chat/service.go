@@ -32,7 +32,8 @@ type ConversationRepository interface {
 	SaveExchange(
 		ctx context.Context,
 		conversationID, ownerID string,
-		userMessage, assistantMessage string,
+		userMessage string,
+		reply AssistantReply,
 	) error
 
 	ListConversations(ctx context.Context, ownerID string) ([]Conversation, error)
@@ -40,6 +41,12 @@ type ConversationRepository interface {
 
 type Agent interface {
 	Chat(context.Context, agentclient.Request) (agentclient.Response, error)
+
+	Stream(
+		context.Context,
+		agentclient.Request,
+		func(agentclient.StatusEvent) error,
+	) (agentclient.Response, error)
 }
 
 type RunTokens interface {
@@ -96,6 +103,20 @@ func (s *Service) Send(
 	ctx context.Context,
 	user auth.User,
 	conversationID, text string,
+) (agentclient.Response, error) {
+	return s.send(
+		ctx, user, conversationID, text,
+		func(ctx context.Context, input agentclient.Request) (agentclient.Response, error) {
+			return s.agent.Chat(ctx, input)
+		},
+	)
+}
+
+func (s *Service) send(
+	ctx context.Context,
+	user auth.User,
+	conversationID, text string,
+	call func(context.Context, agentclient.Request) (agentclient.Response, error),
 ) (agentclient.Response, error) {
 	if strings.TrimSpace(user.ID) == "" {
 		return agentclient.Response{}, apperr.ErrUnauthorized
@@ -159,7 +180,7 @@ func (s *Service) Send(
 		})
 	}
 
-	response, err := s.agent.Chat(ctx, agentclient.Request{
+	response, err := call(ctx, agentclient.Request{
 		Version:        "1",
 		RequestID:      requestID,
 		ConversationID: conversationID,
@@ -205,7 +226,7 @@ func (s *Service) Send(
 	if err := s.conversations.SaveExchange(
 		saveCtx,
 		conversationID, user.ID,
-		text, response.Reply,
+		text, storedReply(response),
 	); err != nil {
 		return agentclient.Response{}, err
 	}

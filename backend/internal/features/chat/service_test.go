@@ -22,11 +22,12 @@ import (
 const testConversationID = "123e4567-e89b-42d3-a456-426614174000"
 
 type testConversations struct {
-	list   func(context.Context, string) ([]Conversation, error)
-	create func(context.Context, string, string) (Conversation, error)
-	find   func(context.Context, string, string) (Conversation, error)
-	recent func(context.Context, string, string) ([]Message, error)
-	save   func(context.Context, string, string, string, string) error
+	list      func(context.Context, string) ([]Conversation, error)
+	create    func(context.Context, string, string) (Conversation, error)
+	find      func(context.Context, string, string) (Conversation, error)
+	recent    func(context.Context, string, string) ([]Message, error)
+	save      func(context.Context, string, string, string, string) error
+	saveReply func(context.Context, string, string, string, AssistantReply) error
 }
 
 func (r *testConversations) ListConversations(ctx context.Context, owner string) ([]Conversation, error) {
@@ -54,9 +55,12 @@ func (r *testConversations) RecentMessages(ctx context.Context, id, owner string
 	}
 	return []Message{}, nil
 }
-func (r *testConversations) SaveExchange(ctx context.Context, id, owner, question, reply string) error {
+func (r *testConversations) SaveExchange(ctx context.Context, id, owner, question string, reply AssistantReply) error {
+	if r.saveReply != nil {
+		return r.saveReply(ctx, id, owner, question, reply)
+	}
 	if r.save != nil {
-		return r.save(ctx, id, owner, question, reply)
+		return r.save(ctx, id, owner, question, reply.Content)
 	}
 	return nil
 }
@@ -65,6 +69,10 @@ type testAgent func(context.Context, agentclient.Request) (agentclient.Response,
 
 func (a testAgent) Chat(ctx context.Context, req agentclient.Request) (agentclient.Response, error) {
 	return a(ctx, req)
+}
+
+func (a testAgent) Stream(context.Context, agentclient.Request, func(agentclient.StatusEvent) error) (agentclient.Response, error) {
+	return agentclient.Response{}, errors.New("unexpected streaming call in a JSON test")
 }
 
 type testTokens struct {

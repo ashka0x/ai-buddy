@@ -20,6 +20,13 @@ type chatServiceStub struct {
 	err   error
 }
 
+func (s *chatServiceStub) SendStream(ctx context.Context, user auth.User, id, text string, emit func(agentclient.StatusEvent) error) (agentclient.Response, error) {
+	if err := emit(agentclient.StatusEvent{Version: "1", RequestID: ctxlog.RequestID(ctx), Stage: "accepted"}); err != nil {
+		return agentclient.Response{}, err
+	}
+	return s.Send(ctx, user, id, text)
+}
+
 func (s *chatServiceStub) ListConversations(_ context.Context, user auth.User) ([]chat.Conversation, error) {
 	s.calls++
 	if user.ID != "u-1" {

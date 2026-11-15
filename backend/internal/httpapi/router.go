@@ -37,5 +37,10 @@ func NewRouter(authService AuthService, chatService ChatService, mcpHandler http
 		"GET /api/conversations", protected(http.HandlerFunc(chatHandler.ListConversations)),
 	)
 
+	mux.Handle(
+		"POST /api/conversations/{id}/messages/stream",
+		protected(http.HandlerFunc(chatHandler.SendStream)),
+	)
+
 	return mux
 }
