@@ -12,9 +12,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ashka0x/ai-buddy/backend/internal/agentclient"
 	"github.com/ashka0x/ai-buddy/backend/internal/config"
 	"github.com/ashka0x/ai-buddy/backend/internal/features/auth"
+	"github.com/ashka0x/ai-buddy/backend/internal/features/chat"
 	"github.com/ashka0x/ai-buddy/backend/internal/httpapi"
+	"github.com/ashka0x/ai-buddy/backend/internal/mcpserver"
 	"github.com/ashka0x/ai-buddy/backend/internal/middleware"
 	"github.com/ashka0x/ai-buddy/backend/internal/storage/postgres"
 	"github.com/ashka0x/ai-buddy/backend/internal/storage/redis"
@@ -79,7 +82,37 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("create auth service: %w", err)
 	}
 
-	var handler http.Handler = httpapi.NewRouter(authService)
+	runTokenRepo := redis.NewRunTokenRepository(redisClient, cfg.RedisQueryTimeout)
+	runTokenService := auth.NewRunTokenService(runTokenRepo)
+
+	conversationRepo := postgres.NewConversationRepository(
+		postgresPool,
+		cfg.PostgresQueryTimeout,
+	)
+
+	agentClient, err := agentclient.New(
+		cfg.AgentBaseURL,
+		cfg.AgentServiceToken,
+		cfg.AgentHTTPTimeout,
+	)
+	if err != nil {
+		return fmt.Errorf("create agent client: %w", err)
+	}
+
+	chatService, err := chat.NewService(
+		conversationRepo,
+		agentClient,
+		runTokenService,
+		cfg.AgentHTTPTimeout,
+		max(cfg.PostgresQueryTimeout, cfg.RedisQueryTimeout),
+	)
+	if err != nil {
+		return fmt.Errorf("create chat service: %w", err)
+	}
+
+	mcpHandler := mcpserver.NewHandler(runTokenService, accountRepo)
+
+	var handler http.Handler = httpapi.NewRouter(authService, chatService, mcpHandler)
 	handler = middleware.CORS(strings.Split(cfg.CORSAllowedOrigins, ","))(handler)
 	handler = middleware.Recover(handler)
 	handler = middleware.Logging(handler)

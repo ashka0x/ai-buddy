@@ -16,10 +16,11 @@ func prepareEnvironment(t *testing.T) {
 		"POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_USER", "POSTGRES_PASSWORD",
 		"POSTGRES_DB", "POSTGRES_QUERY_TIMEOUT",
 		"REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "REDIS_QUERY_TIMEOUT",
-		"SESSION_TTL",
+		"SESSION_TTL", "AGENT_BASE_URL", "AGENT_SERVICE_TOKEN", "AGENT_HTTP_TIMEOUT",
 	} {
 		unsetEnvironment(t, name)
 	}
+	t.Setenv("AGENT_SERVICE_TOKEN", "test-agent-secret")
 	t.Setenv("POSTGRES_USER", "test_user")
 	t.Setenv("POSTGRES_PASSWORD", "test-postgres-password")
 	t.Setenv("POSTGRES_DB", "test_ai_buddy")
@@ -42,6 +43,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{
+		AgentBaseURL: "http://localhost:8000", AgentServiceToken: "test-agent-secret", AgentHTTPTimeout: 130 * time.Second,
 		HTTPAddr: ":8080", ReadHeaderTimeout: 5 * time.Second, ShutdownTimeout: 10 * time.Second,
 		PostgresHost: "localhost", PostgresPort: "5432", PostgresUser: "test_user",
 		PostgresPassword: "test-postgres-password", PostgresDatabase: "test_ai_buddy",
@@ -73,6 +75,7 @@ func TestLoadEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{
+		AgentBaseURL: "http://localhost:8000", AgentServiceToken: "test-agent-secret", AgentHTTPTimeout: 130 * time.Second,
 		HTTPAddr: "127.0.0.1:9000", CORSAllowedOrigins: "http://localhost:5173,http://localhost:3000",
 		ReadHeaderTimeout: 250 * time.Millisecond, ShutdownTimeout: time.Minute,
 		PostgresHost: "postgres", PostgresPort: "5433", PostgresUser: "test_user",
@@ -176,4 +179,38 @@ func assertLoadError(t *testing.T, name string) {
 	if errors.Unwrap(err) == nil {
 		t.Fatal("configuration error does not wrap its cause")
 	}
+}
+
+func TestAgentSettings(t *testing.T) {
+	t.Run("explicit values", func(t *testing.T) {
+		prepareEnvironment(t)
+		t.Setenv("AGENT_BASE_URL", "http://agent:8000")
+		t.Setenv("AGENT_SERVICE_TOKEN", "another-test-token")
+		t.Setenv("AGENT_HTTP_TIMEOUT", "90s")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.AgentBaseURL != "http://agent:8000" || cfg.AgentServiceToken != "another-test-token" || cfg.AgentHTTPTimeout != 90*time.Second {
+			t.Fatal("agent settings lost")
+		}
+	})
+	for _, key := range []string{"AGENT_BASE_URL", "AGENT_SERVICE_TOKEN", "AGENT_HTTP_TIMEOUT"} {
+		values := []string{"", " ", "\t\n"}
+		if key == "AGENT_HTTP_TIMEOUT" {
+			values = append(values, "invalid", "0s", "-1s")
+		}
+		for _, value := range values {
+			t.Run(key+"/"+value, func(t *testing.T) {
+				prepareEnvironment(t)
+				t.Setenv(key, value)
+				assertLoadError(t, key)
+			})
+		}
+	}
+	t.Run("missing token", func(t *testing.T) {
+		prepareEnvironment(t)
+		unsetEnvironment(t, "AGENT_SERVICE_TOKEN")
+		assertLoadError(t, "AGENT_SERVICE_TOKEN")
+	})
 }

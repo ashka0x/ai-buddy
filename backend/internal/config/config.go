@@ -28,6 +28,10 @@ type Config struct {
 	RedisQueryTimeout time.Duration `envconfig:"REDIS_QUERY_TIMEOUT" default:"3s"`
 
 	SessionTTL time.Duration `envconfig:"SESSION_TTL" default:"12h"`
+
+	AgentBaseURL      string        `envconfig:"AGENT_BASE_URL" default:"http://localhost:8000"`
+	AgentServiceToken string        `envconfig:"AGENT_SERVICE_TOKEN" required:"true"`
+	AgentHTTPTimeout  time.Duration `envconfig:"AGENT_HTTP_TIMEOUT" default:"130s"`
 }
 
 // Load читает окружение и проверяет ограничения, которые не проверяет envconfig.
@@ -49,6 +53,8 @@ func Load() (Config, error) {
 		{"REDIS_HOST", cfg.RedisHost},
 		{"REDIS_PORT", cfg.RedisPort},
 		{"REDIS_PASSWORD", cfg.RedisPassword},
+		{"AGENT_BASE_URL", cfg.AgentBaseURL},
+		{"AGENT_SERVICE_TOKEN", cfg.AgentServiceToken},
 	} {
 		if strings.TrimSpace(setting.value) == "" {
 			return Config{}, fmt.Errorf("%s: %w", setting.name, errors.New("value must not be empty"))
@@ -65,6 +71,12 @@ func Load() (Config, error) {
 	}
 	if cfg.RedisQueryTimeout <= 0 {
 		return Config{}, fmt.Errorf("REDIS_QUERY_TIMEOUT: %w", errors.New("duration must be positive"))
+	}
+	if cfg.AgentHTTPTimeout <= 0 {
+		return Config{}, fmt.Errorf(
+			"AGENT_HTTP_TIMEOUT: %w",
+			errors.New("duration must be positive"),
+		)
 	}
 	if cfg.SessionTTL < time.Millisecond {
 		return Config{}, fmt.Errorf(
