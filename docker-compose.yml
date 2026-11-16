@@ -1,33 +1,46 @@
-# AI-buddy: запуск одной командой — `docker compose up --build`.
-# Сейчас в составе: agent (Python, FastAPI) и mock-backend (мок MCP-сервера Go-backend).
-# Переменные берутся из .env в корне (см. .env.example) или окружения; без них работает демо
-# на LLM_PROVIDER=fake. Backend (Go), frontend, PostgreSQL и Redis добавим сюда же.
 name: ai-buddy
 
 services:
-  mock-backend:
+  api:
     build:
-      context: ./agent
-      dockerfile: Dockerfile.mock
-    # Порт наружу не публикуется: мок доступен только агенту внутри сети compose.
+      context: ./backend
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 2)"]
-      interval: 5s
+      test:
+        - CMD
+        - curl
+        - --fail
+        - --silent
+        - --show-error
+        - --max-time
+        - "2"
+        - http://127.0.0.1:8080/healthz
+      interval: 10s
       timeout: 3s
-      retries: 10
+      retries: 5
+      start_period: 10s
+    stop_grace_period: 30s
     restart: unless-stopped
 
   agent:
     build: ./agent
     ports:
-      - "${AGENT_PORT:-8000}:8000"
+      - "127.0.0.1:${AGENT_PORT:-8000}:8000"
     depends_on:
-      mock-backend:
+      api:
         condition: service_healthy
     environment:
-      # Значение по умолчанию — только для локального демо; в реальном окружении задайте свой секрет.
-      AGENT_SERVICE_TOKEN: ${AGENT_SERVICE_TOKEN:-dev-service-token}
-      BACKEND_MCP_URL: http://mock-backend:8080/mcp
+      AGENT_SERVICE_TOKEN: ${AGENT_SERVICE_TOKEN:?required}
+      BACKEND_MCP_URL: http://api:8080/mcp
       LLM_PROVIDER: ${LLM_PROVIDER:-fake}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-}
@@ -36,25 +49,85 @@ services:
       LLM_TIMEOUT_S: ${LLM_TIMEOUT_S:-30}
       LLM_SYSTEM_CERTS: ${LLM_SYSTEM_CERTS:-false}
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"
       interval: 10s
       timeout: 3s
       retries: 5
     restart: unless-stopped
 
-  # --- Go-backend (добавить, когда появится backend/) -------------------------------------
-  # 1. Раскомментировать сервис, указать порт и healthcheck.
-  # 2. У сервиса agent заменить BACKEND_MCP_URL на http://backend:8081/mcp и
-  #    depends_on: mock-backend -> backend; сервис mock-backend удалить.
-  # 3. AGENT_SERVICE_TOKEN — один и тот же секрет у backend и agent (Go -> Python, Bearer).
-  #
-  # backend:
-  #   build: ./backend
-  #   ports:
-  #     - "${BACKEND_PORT:-8081}:8081"
-  #   environment:
-  #     AGENT_BASE_URL: http://agent:8000
-  #     AGENT_SERVICE_TOKEN: ${AGENT_SERVICE_TOKEN:-dev-service-token}
-  #   depends_on:
-  #     agent:
-  #       condition: service_healthy
+  postgres:
+    image: postgres:18-bookworm
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      POSTGRES_DB: ${POSTGRES_DB:?required}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"'
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.10.3-alpine3.23
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
+    volumes:
+      - redis_data:/data
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${REDIS_PASSWORD:?required}
+    healthcheck:
+      test: ["CMD", "redis-cli", "-e", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  postgres-migrate:
+    image: migrate/migrate:v4.20.1
+    volumes:
+      - ./backend/migrations:/migrations
+    profiles: ["tools"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint:
+      - migrate
+      - -path=/migrations
+      - -database=postgres://${POSTGRES_USER:?required}:${POSTGRES_PASSWORD:?required}@postgres:5432/${POSTGRES_DB:?required}?sslmode=disable
+
+  port-forwarder:
+    image: alpine/socat:1.8.1.3
+    entrypoint: |
+      /bin/sh -c "
+        socat -d -d tcp-listen:5432,fork,reuseaddr tcp-connect:postgres:5432 &
+        socat -d -d tcp-listen:6379,fork,reuseaddr tcp-connect:redis:6379 &
+        wait
+      "
+    profiles: ["db-access"]
+    ports:
+      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:6379:6379"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  redis_data:

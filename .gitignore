@@ -1,1 +1,5 @@
+.env
 .DS_Store
+/backend/bin/
+/backend/coverage.out
+/backend/coverage.html

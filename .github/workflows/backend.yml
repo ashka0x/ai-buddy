@@ -1,0 +1,87 @@
+name: Backend
+
+on:
+  pull_request:
+    paths:
+      - backend/**
+      - Makefile
+      - docker-compose.yml
+      - .env.example
+      - .github/workflows/backend.yml
+  push:
+    branches: [main, backend]
+    paths:
+      - backend/**
+      - Makefile
+      - docker-compose.yml
+      - .env.example
+      - .github/workflows/backend.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go checks and PostgreSQL integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ci
+      POSTGRES_PASSWORD: ci
+      POSTGRES_DB: ai_buddy_ci
+      REDIS_PASSWORD: ci-unused
+      AGENT_SERVICE_TOKEN: ci-unused
+    services:
+      postgres:
+        image: postgres:18-bookworm
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ai_buddy_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d ai_buddy_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: backend/go.sum
+      - name: Formatting, vet and unit tests
+        run: make check
+      - name: Race detector
+        run: make race
+      - name: Apply migrations to disposable PostgreSQL
+        run: |
+          docker run --rm --network host \
+            --volume "$PWD/migrations:/migrations:ro" \
+            migrate/migrate:v4.20.1 \
+            -path=/migrations \
+            -database='postgres://ci:ci@127.0.0.1:5432/ai_buddy_ci?sslmode=disable' up
+      - name: Tests with PostgreSQL and coverage of all Go packages
+        run: make coverage-postgres
+      - name: Require statement coverage strictly above 80 percent
+        run: make coverage-check
+      - name: Build API binary
+        run: make build
+      - name: Upload Go coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/coverage.out
+          if-no-files-found: ignore
