@@ -8,17 +8,17 @@
 
 > **Статус сборки.** Реализованы Go backend, PostgreSQL, Redis и Python-агент.
 > Go поддерживает авторизацию, диалоги, историю, JSON/SSE и MCP get_current_user.
-> Полная интеграция Go ↔ Python ещё проверяется.
-> Выполнение бизнес-действий и frontend пока не завершены.
+> Проверен полный сценарий отгула Go → Python → MCP → корпоративный mock → сохранённый результат.
+> Frontend реализуется командой отдельно; сквозной тест использует LLM_PROVIDER=fake.
 > Инструкции запуска компонентов приведены ниже и в их README.
 
 ## Архитектура
 
 ```
 frontend/   React + TypeScript — чат и экран прогресса          (TODO)
-backend/    Go: авторизация, диалоги, история, JSON/SSE, MCP get_current_user
-agent/      Python (FastAPI): цикл LLM ↔ инструменты, RAG       (реализован, интеграция с Go проверяется)
-mocks/      имитации сервисов Авито                              (TODO)
+backend/    Go: авторизация, диалоги, история, JSON/SSE, действия и MCP
+agent/      Python (FastAPI): цикл LLM ↔ инструменты, RAG       (интеграция с Go проверена в fake-режиме)
+backend/internal/corporate/  синтетический сервис заявок с PostgreSQL
 specs/      SDD-спецификации и контракты
 ```
 
@@ -62,40 +62,32 @@ curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \
   -H "Authorization: Bearer $AGENT_SERVICE_TOKEN" -d '{
   "request_id":"r-1","conversation_id":"c-1",
   "user":{"id":"u-1","role":"intern","team_id":"t-3"},
-  "message":"request leave","execution_context":{"run_token":"dev-token"}}'
+  "message":"request leave on 2026-12-01","execution_context":{"run_token":"dev-token"}}'
 ```
 
 Ожидаемо: в ответе `actions[0].status = "needs_confirmation"`. Подробности — в [`agent/README.md`](agent/README.md).
 
-### Docker Compose — запуск одной командой
+### Docker Compose — запуск Go и Python
 
-Нужен только Docker (Compose v2). Из корня репозитория:
-
-```bash
-docker compose up --build    # агент: http://localhost:8000, мок MCP — внутри сети compose
-```
-
-Без настройки работает демо-режим: `LLM_PROVIDER=fake`, `AGENT_SERVICE_TOKEN=dev-service-token`. Чтобы подключить реальную модель, скопируйте `.env.example` в `.env` и заполните переменные (см. «Внешние API»). Остановить: `docker compose down`.
-
-Проверка (демо-токены: служебный `dev-service-token`, `run_token` мока `dev-token`):
+Нужен Docker с Compose v2. Из корня репозитория:
 
 ```bash
-curl -s localhost:8000/health
-# 1) черновик действия -> status needs_confirmation, id act-1
-curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer dev-service-token' -d '{
-  "request_id":"r-1","conversation_id":"c-1",
-  "user":{"id":"u-1","role":"intern","team_id":"t-3"},
-  "message":"request leave","execution_context":{"run_token":"dev-token"}}'
-# 2) подтверждение (в проде его фиксирует Go) -> execute_action -> status done
-curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer dev-service-token' -d '{
-  "request_id":"r-2","conversation_id":"c-1",
-  "user":{"id":"u-1","role":"intern","team_id":"t-3"},
-  "message":"","confirmed_action_id":"act-1","execution_context":{"run_token":"dev-token"}}'
+cp .env.example .env
+# Задайте одинаковый AGENT_SERVICE_TOKEN для Go и Python (openssl rand -hex 32).
+make service-up
+make seed-demo
 ```
 
-Состояние мока хранится в памяти: после перезапуска контейнера `act-1` не существует. Сервис `mock-backend` наружу порт не публикует.
+Go API: `http://localhost:8080`, Python health: `http://localhost:8000/health`.
+Frontend подключает команда отдельно. Остановка с сохранением данных: `make env-down`.
+По умолчанию `LLM_PROVIDER=fake`, внешние ключи не нужны.
+
+Войдите через Go `/api/auth/login`, создайте диалог и отправьте сообщение
+«Хочу отгул на YYYY-MM-DD». Без даты агент уточнит её. Карточка появится в `actions`
+JSON-ответа или SSE `final`. Явное подтверждение — `POST /api/actions/{action_id}/confirm`
+**без тела**, с пользовательским Bearer. Сохранённые карточки восстанавливаются через
+`GET /api/conversations/{id}/actions`. Подробности — [backend/README.md](backend/README.md).
+Заявка имеет `status=submitted`: отправлена, не одобрена. Данные синтетические.
 
 ## Внешние API (LLM)
 
@@ -137,11 +129,11 @@ curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \
 
 ```bash
 cd agent
-uv run pytest          # 189 тестов; отчёт в терминале, htmlcov/index.html, coverage.xml
+uv run pytest          # 197 тестов; отчёт в терминале, htmlcov/index.html, coverage.xml
 uv run ruff check .
 ```
 
-Считается только код `app/` (без тестов и зависимостей), порог сборки — 85%; сейчас ≈ 99%. В GitHub Actions (`.github/workflows/ci.yml`) на каждый PR: `ruff`, `pytest` с отчётом о покрытии (артефакт `coverage-report`, сводка в Summary запуска) и `docker compose build`. Тесты не ходят в сеть (FakeLLM, мок MCP). Покрытие backend и frontend добавится по мере их появления.
+Считается только код `app/` (без тестов и зависимостей), порог сборки — 85%; локально 98,08% с ветвлениями. В GitHub Actions (`.github/workflows/ci.yml`) на каждый PR: `ruff`, `pytest` с отчётом о покрытии (артефакт `coverage-report`, сводка в Summary запуска) и `docker compose build`. Тесты не ходят в сеть (FakeLLM, мок MCP). Покрытие Go проверяет отдельный backend.yml; frontend реализуется командой.
 
 ### Go backend
 
@@ -150,11 +142,12 @@ uv run ruff check .
 
 С запущенным PostgreSQL, применёнными миграциями и доступом через port-forwarder:
 
-    make coverage-postgres
+    make coverage
     make coverage-check
+    make coverage-html
 
-Локальный результат от 16 ноября 2026: 86,42% statements по всем Go-пакетам,
-включая cmd/api и репозитории. Workflow: .github/workflows/backend.yml.
+Локальный результат от 16 ноября 2026: 92,37% statements по всем Go-пакетам,
+включая cmd/api и репозитории. Нужны PostgreSQL, Redis и зависимости agent; unit-only отчёт — make coverage-unit. Workflow: .github/workflows/backend.yml.
 
 Отчёты Go и Python измеряют разные области; их проценты не усредняются.
 
@@ -167,15 +160,15 @@ uv run ruff check .
 ## Ограничения прототипа
 
 - Поиск по базе знаний — лексический BM25 с грубой нормализацией слов, без векторов и морфологии: перефразированные вопросы без общих слов не найдутся.
-- Интеграция агента с реальным Go-бэкендом не проверялась (только мок MCP).
+- Интеграция с Go и реальными PostgreSQL/Redis проверена с fake-моделью; новый прогон с внешней LLM не выполнялся.
 - Чувствительные персональные данные и финансовые операции вне скоупа.
 
 ## Чек-лист сдачи
 
 - [x] Агент: код, тесты, покрытие > 80%, SDD-спеки, `.env.example`
-- [ ] Backend (Go), БД, авторизация, MCP-сервер
+- [x] Backend (Go), БД, авторизация, MCP-сервер
 - [ ] Frontend (чат, прогресс адаптации)
-- [ ] Mocks сервисов Авито
-- [x] Корневой `docker-compose.yml`: agent + мок backend (проверен в контейнерах); backend, frontend, БД добавить в него же
-- [ ] Тестовые учётки
+- [x] Синтетический корпоративный mock заявки на отгул
+- [x] Корневой `docker-compose.yml`: Go, Python, PostgreSQL, Redis; frontend добавляет команда
+- [x] Тестовые учётки
 - [ ] Видео «от запроса до результата», презентация в PDF
