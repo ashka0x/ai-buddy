@@ -56,13 +56,13 @@ backend-up: ## Применить миграции и запустить Go с �
 	$(MAKE) migrate-up
 	docker compose up -d --wait api
 
-service-up: ## Собрать и запустить Go и Python с миграциями; frontend подключает команда
-	docker compose build api agent
+service-up: ## Собрать и запустить приложение с frontend, Go, Python и миграциями
+	docker compose build api agent frontend
 	$(MAKE) migrate-up
-	docker compose up -d --wait api agent
+	docker compose up -d --wait api agent frontend
 
-service-logs: ## Смотреть логи Go и Python
-	docker compose logs --follow --tail=100 api agent
+service-logs: ## Смотреть логи frontend, Go и Python
+	docker compose logs --follow --tail=100 frontend api agent
 
 backend-stop: ## Остановить только Go backend
 	docker compose stop api

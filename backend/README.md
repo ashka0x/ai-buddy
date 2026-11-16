@@ -53,9 +53,10 @@ make service-up
 make seed-demo
 ```
 
-`service-up` собирает `api` и `agent`, применяет миграции и ждёт готовности сервисов.
+`service-up` собирает `frontend`, `api` и `agent`, применяет миграции и ждёт готовности сервисов.
 HTTP API: `http://localhost:8080`, Python health: `http://localhost:8000/health`.
-Frontend подключает команда отдельно. По умолчанию используется `LLM_PROVIDER=fake`:
+Приложение с React frontend доступно на http://localhost:3000 — см. общий README.
+Go отдаёт API; встроенной веб-страницы нет. По умолчанию используется `LLM_PROVIDER=fake`:
 «Хочу отгул» → уточнение даты; «Хочу отгул на YYYY-MM-DD» → карточка.
 Без доступного Python отправка сообщения вернёт `503`.
 
