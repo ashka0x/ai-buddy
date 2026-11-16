@@ -132,7 +132,8 @@ func (h *ChatHandler) serveStream(w http.ResponseWriter, r *http.Request, user a
 				Reply     string                  `json:"reply"`
 				Sources   []agentclient.Source    `json:"sources"`
 				Error     *agentclient.AgentError `json:"error"`
-			}{result.response.RequestID, result.response.Reply, result.response.Sources, result.response.Error})
+				Actions   []agentclient.Action    `json:"actions"`
+			}{result.response.RequestID, result.response.Reply, result.response.Sources, result.response.Error, result.response.Actions})
 			return
 		}
 	}

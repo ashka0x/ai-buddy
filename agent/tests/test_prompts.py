@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import date, datetime, timedelta, timezone
 
 from app.prompts.loader import build_system_message, system_prompt
 from app.schemas import User
@@ -11,7 +11,7 @@ def test_system_message_has_today_and_user_context():
 
 def test_today_defaults_to_current_date():
     msg = build_system_message(User(id="u-1", role="intern", team_id=None), None)
-    assert f"Сегодня: {datetime.now(UTC).date().isoformat()}" in msg
+    assert f"Сегодня: {datetime.now(timezone(timedelta(hours=3))).date().isoformat()}" in msg
 
 
 def test_prompt_forbids_identity_args():

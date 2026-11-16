@@ -3,10 +3,11 @@ package httpapi
 import (
 	"net/http"
 
+	"github.com/ashka0x/ai-buddy/backend/internal/features/actions"
 	"github.com/ashka0x/ai-buddy/backend/internal/middleware"
 )
 
-func NewRouter(authService AuthService, chatService ChatService, mcpHandler http.Handler) *http.ServeMux {
+func NewRouter(authService AuthService, chatService ChatService, mcpHandler http.Handler, actionServices ...*actions.Service) *http.ServeMux {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", health)
@@ -42,5 +43,14 @@ func NewRouter(authService AuthService, chatService ChatService, mcpHandler http
 		protected(http.HandlerFunc(chatHandler.SendStream)),
 	)
 
+	if len(actionServices) > 0 && actionServices[0] != nil {
+		actionHandler := &ActionHandler{actions: actionServices[0]}
+		if confirmer, ok := chatService.(ActionConfirmer); ok {
+			actionHandler.chat = confirmer
+		}
+		mux.Handle("GET /api/actions/{action_id}", protected(http.HandlerFunc(actionHandler.Get)))
+		mux.Handle("POST /api/actions/{action_id}/confirm", protected(http.HandlerFunc(actionHandler.Confirm)))
+		mux.Handle("GET /api/conversations/{id}/actions", protected(http.HandlerFunc(actionHandler.List)))
+	}
 	return mux
 }

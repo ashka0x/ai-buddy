@@ -98,11 +98,13 @@ func (h *ChatHandler) Send(w http.ResponseWriter, r *http.Request) {
 		Reply     string                  `json:"reply"`
 		Sources   []agentclient.Source    `json:"sources"`
 		Error     *agentclient.AgentError `json:"error"`
+		Actions   []agentclient.Action    `json:"actions"`
 	}{
 		result.RequestID,
 		result.Reply,
 		result.Sources,
 		result.Error,
+		result.Actions,
 	})
 }
 

@@ -29,22 +29,35 @@ check: fmt-check vet test
 race:
 	go test -race ./...
 
-coverage:
-	go test -coverpkg=./... -coverprofile=coverage.out ./...
-	go tool cover -func=coverage.out
+MCP_PYTHON ?= $(abspath ../agent/.venv/bin/python)
 
-coverage-html: coverage
+.PHONY: coverage-full coverage-unit coverage-unit-html
+
+coverage coverage-postgres: coverage-full
+
+coverage-full:
+	@test -x "$(MCP_PYTHON)" || \
+		{ echo "Нужен Python с зависимостями agent: uv sync --project agent; задай абсолютный MCP_PYTHON"; exit 1; }
+	TEST_POSTGRES_INTEGRATION=1 TEST_LEAVE_INTEGRATION=1 \
+	TEST_MCP_STORAGE_INTEGRATION=1 MCP_PYTHON="$(MCP_PYTHON)" \
+		go test -count=1 -tags=integration -coverpkg=./... -coverprofile=coverage.out ./...
+	python3 scripts/check_coverage.py coverage.out
+
+coverage-unit:
+	go test -coverpkg=./... -coverprofile=coverage-unit.out ./...
+	python3 -B -c 'from pathlib import Path; from scripts.check_coverage import coverage; covered,total=coverage(Path("coverage-unit.out")); print(f"Unit-only statements: {covered}/{total} = {100*covered/total:.2f}% (без интеграционных тестов)")'
+
+coverage-html:
+	@test -s coverage.out || { echo "Сначала выполни make coverage с доступными PostgreSQL, Redis и Python"; exit 1; }
 	go tool cover -html=coverage.out -o coverage.html
 
-coverage-postgres:
-	TEST_POSTGRES_INTEGRATION=1 go test -tags=integration \
-		-coverpkg=./... -coverprofile=coverage.out ./...
-	go tool cover -func=coverage.out
+coverage-unit-html: coverage-unit
+	go tool cover -html=coverage-unit.out -o coverage-unit.html
 
 coverage-check:
 	python3 scripts/check_coverage.py coverage.out
 
-.PHONY: test-postgres test-mcp-python test-http
+.PHONY: test-postgres test-mcp-python test-mcp-storage test-http test-leave
 
 test-postgres:
 	TEST_POSTGRES_INTEGRATION=1 go test \
@@ -65,3 +78,17 @@ test-http:
 	TEST_TECHNICAL_MINIMUM=1 go test \
 		-tags=integration ./integration \
 		-run '^TestTechnicalMinimumHTTP$$' -count=1 -v
+
+test-mcp-storage:
+	@test -n "$(MCP_PYTHON)" || \
+		{ echo "Укажи MCP_PYTHON: полный путь к Python окружения agent"; exit 1; }
+	TEST_MCP_STORAGE_INTEGRATION=1 MCP_PYTHON="$(MCP_PYTHON)" go test \
+		-tags=integration ./internal/mcpserver \
+		-run '^TestPythonMCPStorageIntegration$$' -count=1 -v
+
+test-leave:
+	@test -n "$(MCP_PYTHON)" || \
+		{ echo "Укажи MCP_PYTHON: полный путь к Python окружения agent"; exit 1; }
+	TEST_LEAVE_INTEGRATION=1 MCP_PYTHON="$(MCP_PYTHON)" go test \
+		-tags=integration ./internal/mcpserver \
+		-run '^TestLeaveScenarioIntegration$$' -count=1 -v

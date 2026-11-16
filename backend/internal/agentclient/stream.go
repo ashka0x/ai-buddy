@@ -122,6 +122,17 @@ func readAgentStream(reader io.Reader, requestID string, onStatus func(StatusEve
 						return Response{}, err
 					}
 				}
+			case "action":
+				// Промежуточные карточки агента ещё не проверены. Передаём карточки
+				// после сверки итогового ответа с записями Go в БД.
+				var action struct {
+					Version   string  `json:"version"`
+					RequestID string  `json:"request_id"`
+					Action    *Action `json:"action"`
+				}
+				if !accepted || json.Unmarshal([]byte(payload), &action) != nil || action.Version != "1" || action.RequestID != requestID || action.Action == nil || action.Action.ID == "" {
+					return Response{}, errors.New("invalid agent action event")
+				}
 			case "final":
 				var final Response
 				if !accepted || json.Unmarshal([]byte(payload), &final) != nil || final.Version != "1" || final.RequestID != requestID ||
@@ -141,7 +152,7 @@ func readAgentStream(reader io.Reader, requestID string, onStatus func(StatusEve
 				// Сырой текст аварии Python не передаём ни в ответ, ни в логи Go.
 				return Response{}, errors.New("agent reported a stream failure")
 			default:
-				// action включим вместе с проверкой и сохранением бизнес-действий.
+				// Неизвестные события не пропускаем через транспортный контракт.
 				return Response{}, errors.New("unsupported agent stream event")
 			}
 			event = ""

@@ -33,11 +33,12 @@ func NewRunTokenRepository(
 }
 
 type runTokenRecord struct {
-	UserID         string    `json:"user_id"`
-	ConversationID string    `json:"conversation_id"`
-	RequestID      string    `json:"request_id"`
-	AllowedTools   []string  `json:"allowed_tools"`
-	ExpiresAt      time.Time `json:"expires_at"`
+	UserID            string    `json:"user_id"`
+	ConversationID    string    `json:"conversation_id"`
+	RequestID         string    `json:"request_id"`
+	AllowedTools      []string  `json:"allowed_tools"`
+	ConfirmedActionID string    `json:"confirmed_action_id,omitempty"`
+	ExpiresAt         time.Time `json:"expires_at"`
 }
 
 func runTokenKey(hash [32]byte) string {
@@ -49,11 +50,12 @@ func (r *RunTokenRepository) SaveRunToken(ctx context.Context, token auth.RunTok
 	defer cancel()
 
 	record := runTokenRecord{
-		UserID:         token.Scope.UserID,
-		ConversationID: token.Scope.ConversationID,
-		RequestID:      token.Scope.RequestID,
-		AllowedTools:   token.Scope.AllowedTools,
-		ExpiresAt:      token.ExpiresAt.UTC().Truncate(time.Millisecond),
+		UserID:            token.Scope.UserID,
+		ConversationID:    token.Scope.ConversationID,
+		RequestID:         token.Scope.RequestID,
+		AllowedTools:      token.Scope.AllowedTools,
+		ConfirmedActionID: token.Scope.ConfirmedActionID,
+		ExpiresAt:         token.ExpiresAt.UTC().Truncate(time.Millisecond),
 	}
 
 	data, err := json.Marshal(record)
@@ -122,10 +124,11 @@ func (r *RunTokenRepository) FindRunToken(
 		TokenHash: hash,
 		ExpiresAt: record.ExpiresAt,
 		Scope: auth.RunScope{
-			UserID:         record.UserID,
-			ConversationID: record.ConversationID,
-			RequestID:      record.RequestID,
-			AllowedTools:   record.AllowedTools,
+			UserID:            record.UserID,
+			ConversationID:    record.ConversationID,
+			RequestID:         record.RequestID,
+			AllowedTools:      record.AllowedTools,
+			ConfirmedActionID: record.ConfirmedActionID,
 		},
 	}, nil
 }

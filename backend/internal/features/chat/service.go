@@ -14,6 +14,7 @@ import (
 	"github.com/ashka0x/ai-buddy/backend/internal/agentclient"
 	"github.com/ashka0x/ai-buddy/backend/internal/apperr"
 	"github.com/ashka0x/ai-buddy/backend/internal/ctxlog"
+	"github.com/ashka0x/ai-buddy/backend/internal/features/actions"
 	"github.com/ashka0x/ai-buddy/backend/internal/features/auth"
 	"github.com/google/uuid"
 )
@@ -63,6 +64,7 @@ type Service struct {
 	conversations ConversationRepository
 	agent         Agent
 	tokens        RunTokens
+	actions       *actions.Service
 
 	requestTimeout  time.Duration
 	finalizeTimeout time.Duration
@@ -76,6 +78,7 @@ func NewService(
 	agent Agent,
 	tokens RunTokens,
 	requestTimeout, finalizeTimeout time.Duration,
+	actionServices ...*actions.Service,
 ) (*Service, error) {
 	if requestTimeout <= 0 || finalizeTimeout <= 0 {
 		return nil, fmt.Errorf(
@@ -84,14 +87,18 @@ func NewService(
 		)
 	}
 
-	return &Service{
+	service := &Service{
 		conversations:   conversations,
 		agent:           agent,
 		tokens:          tokens,
 		requestTimeout:  requestTimeout,
 		finalizeTimeout: finalizeTimeout,
 		active:          make(map[string]struct{}),
-	}, nil
+	}
+	if len(actionServices) > 0 {
+		service.actions = actionServices[0]
+	}
+	return service, nil
 }
 
 func (s *Service) CreateConversation(ctx context.Context, user auth.User) (Conversation, error) {
@@ -124,14 +131,19 @@ func (s *Service) send(
 	user auth.User,
 	conversationID, text string,
 	call func(context.Context, agentclient.Request) (agentclient.Response, error),
+	confirmedIDs ...string,
 ) (agentclient.Response, error) {
 	if strings.TrimSpace(user.ID) == "" {
 		return agentclient.Response{}, apperr.ErrUnauthorized
 	}
 
+	confirmedID := ""
+	if len(confirmedIDs) > 0 {
+		confirmedID = confirmedIDs[0]
+	}
 	id, err := uuid.Parse(conversationID)
 	if err != nil ||
-		strings.TrimSpace(text) == "" ||
+		(confirmedID == "" && strings.TrimSpace(text) == "") ||
 		!utf8.ValidString(text) ||
 		utf8.RuneCountInString(text) > MaxMessageRunes {
 		return agentclient.Response{}, apperr.ErrInvalidArgument
@@ -154,6 +166,22 @@ func (s *Service) send(
 		return agentclient.Response{}, ErrConversationBusy
 	}
 	defer s.finish(conversationID)
+	requestID := ctxlog.RequestID(ctx)
+	if uuid.Validate(requestID) != nil {
+		requestID = uuid.NewString()
+	}
+	if confirmedID != "" {
+		if s.actions == nil {
+			return agentclient.Response{}, apperr.ErrUnavailable
+		}
+		a, fresh, err := s.actions.Confirm(ctx, user, conversationID, confirmedID, requestID)
+		if err != nil {
+			return agentclient.Response{}, err
+		}
+		if !fresh {
+			return agentclient.Response{Version: "1", RequestID: requestID, Reply: "Подтверждение уже принято. Текущее состояние заявки показано в карточке. (тестовые данные)", Actions: []agentclient.Action{agentAction(a)}, Sources: []agentclient.Source{}}, nil
+		}
+	}
 
 	// Историю читаем после захвата диалога.
 	history, err := s.conversations.RecentMessages(
@@ -163,17 +191,22 @@ func (s *Service) send(
 		return agentclient.Response{}, err
 	}
 
-	requestID := ctxlog.RequestID(ctx)
-	if uuid.Validate(requestID) != nil {
-		requestID = uuid.NewString()
-	}
-
-	token, err := s.tokens.Issue(ctx, auth.RunScope{
+	scope := auth.RunScope{
 		UserID:         user.ID,
 		ConversationID: conversationID,
 		RequestID:      requestID,
 		AllowedTools:   []string{"get_current_user"},
-	})
+	}
+	var confirmedActionID *string
+	if s.actions != nil {
+		scope.AllowedTools = []string{"get_current_user", "prepare_action", "get_action"}
+		if confirmedID != "" {
+			scope.AllowedTools = []string{"get_current_user", "get_action", "execute_action"}
+			scope.ConfirmedActionID = confirmedID
+			confirmedActionID = &confirmedID
+		}
+	}
+	token, err := s.tokens.Issue(ctx, scope)
 	if err != nil {
 		return agentclient.Response{}, err
 	}
@@ -197,8 +230,9 @@ func (s *Service) send(
 			TeamID:     user.TeamID,
 			Attributes: map[string]string{},
 		},
-		History: agentHistory,
-		Message: text,
+		History:           agentHistory,
+		Message:           text,
+		ConfirmedActionID: confirmedActionID,
 		ExecutionContext: agentclient.ExecutionContext{
 			RunToken: token,
 		},
@@ -214,13 +248,32 @@ func (s *Service) send(
 		)
 	}
 
-	// Карточки действий нельзя передавать клиенту без проверки и сохранения в Go.
-	// Пока агенту разрешён только get_current_user, любой action отклоняется.
-	if len(response.Actions) != 0 {
+	if len(response.Actions) != 0 && s.actions == nil {
 		return agentclient.Response{}, fmt.Errorf(
 			"agent returned unsupported actions: %w",
 			apperr.ErrUnavailable,
 		)
+	}
+	for i, card := range response.Actions {
+		a, err := s.actions.Get(ctx, user, conversationID, card.ID)
+		if err != nil {
+			return agentclient.Response{}, fmt.Errorf("verify agent action: %w", apperr.ErrUnavailable)
+		}
+		response.Actions[i] = agentAction(a)
+	}
+	if confirmedID != "" {
+		// Возвращаем сохранённый исход, даже если модель пропустила карточку.
+		a, err := s.actions.Get(ctx, user, conversationID, confirmedID)
+		if err != nil {
+			return agentclient.Response{}, err
+		}
+		response.Actions = []agentclient.Action{agentAction(a)}
+		if a.Status != actions.Done {
+			response.Reply = "Подтверждение принято. Текущее состояние заявки: " + string(a.Status) + ". Проверьте карточку; заявка ещё не подтверждена как отправленная. (тестовые данные)"
+		}
+	}
+	if response.Actions == nil {
+		response.Actions = []agentclient.Action{}
 	}
 
 	// Полученный ответ сохраняем даже при отключении браузера.
@@ -230,10 +283,14 @@ func (s *Service) send(
 	)
 	defer saveCancel()
 
+	storedText := text
+	if confirmedID != "" {
+		storedText = "Подтверждаю отправку заявки " + confirmedID
+	}
 	if err := s.conversations.SaveExchange(
 		saveCtx,
 		conversationID, user.ID,
-		text, storedReply(response),
+		storedText, storedReply(response),
 	); err != nil {
 		return agentclient.Response{}, err
 	}
