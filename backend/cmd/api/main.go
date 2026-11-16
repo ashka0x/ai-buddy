@@ -14,6 +14,8 @@ import (
 
 	"github.com/ashka0x/ai-buddy/backend/internal/agentclient"
 	"github.com/ashka0x/ai-buddy/backend/internal/config"
+	"github.com/ashka0x/ai-buddy/backend/internal/corporate"
+	"github.com/ashka0x/ai-buddy/backend/internal/features/actions"
 	"github.com/ashka0x/ai-buddy/backend/internal/features/auth"
 	"github.com/ashka0x/ai-buddy/backend/internal/features/chat"
 	"github.com/ashka0x/ai-buddy/backend/internal/httpapi"
@@ -99,20 +101,22 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("create agent client: %w", err)
 	}
 
+	actionService := actions.NewService(postgres.NewActionRepository(postgresPool, cfg.PostgresQueryTimeout), corporate.NewLeaveMock(postgresPool, cfg.PostgresQueryTimeout), cfg.PostgresQueryTimeout)
 	chatService, err := chat.NewService(
 		conversationRepo,
 		agentClient,
 		runTokenService,
 		cfg.AgentHTTPTimeout,
 		max(cfg.PostgresQueryTimeout, cfg.RedisQueryTimeout),
+		actionService,
 	)
 	if err != nil {
 		return fmt.Errorf("create chat service: %w", err)
 	}
 
-	mcpHandler := mcpserver.NewHandler(runTokenService, accountRepo)
+	mcpHandler := mcpserver.NewHandler(runTokenService, accountRepo, actionService)
 
-	var handler http.Handler = httpapi.NewRouter(authService, chatService, mcpHandler)
+	var handler http.Handler = httpapi.NewRouter(authService, chatService, mcpHandler, actionService)
 	handler = middleware.CORS(strings.Split(cfg.CORSAllowedOrigins, ","))(handler)
 	handler = middleware.Recover(handler)
 	handler = middleware.Logging(handler)

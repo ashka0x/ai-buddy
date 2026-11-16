@@ -1,9 +1,7 @@
 // Package actions описывает черновик бизнес-действия и его подтверждение.
-// Выполнение действия во внешней системе здесь не реализовано.
 package actions
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -54,21 +52,6 @@ type Action struct {
 
 	ConfirmedAt        *time.Time
 	ConfirmedRequestID *string
-}
-
-type Repository interface {
-	Create(context.Context, Action) error
-
-	Find(
-		ctx context.Context,
-		id, ownerID, conversationID string,
-	) (Action, error)
-
-	Confirm(
-		ctx context.Context,
-		id, ownerID, conversationID, requestID string,
-		now time.Time,
-	) (Action, bool, error)
 }
 
 // NewDraft создаёт черновик после проверки сценария и прав вызывающим кодом.

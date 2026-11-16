@@ -20,10 +20,11 @@ const RunTokenTTL = 180 * time.Second
 // RunScope ограничивает доступ агента одним пользователем, диалогом, обращением
 // и набором инструментов. Его задаёт Go после проверки доступа к диалогу.
 type RunScope struct {
-	UserID         string
-	ConversationID string
-	RequestID      string
-	AllowedTools   []string
+	UserID            string
+	ConversationID    string
+	RequestID         string
+	AllowedTools      []string
+	ConfirmedActionID string
 }
 
 type RunToken struct {
@@ -63,9 +64,26 @@ func validateRunScope(scope RunScope) error {
 		return apperr.ErrInvalidArgument
 	}
 
-	// Пока реализуем только этот инструмент.
-	if len(scope.AllowedTools) != 1 ||
-		scope.AllowedTools[0] != "get_current_user" {
+	if len(scope.AllowedTools) == 0 {
+		return apperr.ErrInvalidArgument
+	}
+	seen := make(map[string]bool)
+	for _, tool := range scope.AllowedTools {
+		if seen[tool] {
+			return apperr.ErrInvalidArgument
+		}
+		seen[tool] = true
+		switch tool {
+		case "get_current_user", "prepare_action", "get_action":
+		case "execute_action":
+			if uuid.Validate(scope.ConfirmedActionID) != nil {
+				return apperr.ErrInvalidArgument
+			}
+		default:
+			return apperr.ErrInvalidArgument
+		}
+	}
+	if scope.ConfirmedActionID != "" && (!seen["execute_action"] || seen["prepare_action"]) {
 		return apperr.ErrInvalidArgument
 	}
 

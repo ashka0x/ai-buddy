@@ -1,11 +1,11 @@
 openapi: 3.0.3
 info:
   title: AI-buddy Backend API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     HTTP-контракт Frontend -> Go Backend по текущей реализации.
     Go -> Python описан в agent-api.yaml. MCP /mcp предназначен для Python
-    и не входит в frontend API. Бизнес-действия и подтверждения ещё не подключены.
+    и не входит в frontend API. Подключён синтетический сценарий create_leave с явным подтверждением.
 
     Пользователь входит под заранее созданной тестовой учётной записью. Сервер выдаёт
     непрозрачный Bearer-токен сессии, не JWT. На защищённых маршрутах пользователь
@@ -40,6 +40,8 @@ tags:
   description: Вход, текущий пользователь и выход
 - name: Conversations
   description: Диалоги и история
+- name: Actions
+  description: Синтетическая заявка на однодневный отгул
 - name: Chat
   description: Отправка сообщения в JSON или SSE
 security:
@@ -317,6 +319,7 @@ paths:
                   value:
                     request_id: 223e4567-e89b-42d3-a456-426614174000
                     reply: Начните с тестовой инструкции по адаптации.
+                    actions: []
                     sources:
                     - id: onboarding#intro
                       title: Тестовая инструкция по адаптации
@@ -329,6 +332,7 @@ paths:
                   value:
                     request_id: 223e4567-e89b-42d3-a456-426614174000
                     reply: Модель не ответила. Попробуйте позже.
+                    actions: []
                     sources: []
                     error:
                       code: llm_timeout
@@ -367,9 +371,9 @@ paths:
         контролируемая ошибка агента также передаётся в final.error.
         Штатно поток завершается одним final либо error. Обрыв без них — незавершённый ответ.
         Каждые 15 секунд без событий после открытия потока — комментарий : ping и пустая строка.
-        Токены текста не стримятся, события action сейчас не поддерживаются. Отключение
+        Токены текста не стримятся. Проверенные карточки приходят в final.actions; отдельных событий action нет. Отключение
         браузера отменяет upstream-запрос и запускает очистку run_token.
-        Автоматического reconnect/replay нет; восстановление — чтение истории.
+        Автоматического reconnect/replay нет; восстановление — чтение истории и GET /api/conversations/{id}/actions.
       requestBody:
         $ref: '#/components/requestBodies/Message'
       x-sse-events:
@@ -410,7 +414,7 @@ paths:
                     : ping
 
                     event: final
-                    data: {"request_id":"223e4567-e89b-42d3-a456-426614174000","reply":"Начните с тестовой инструкции по адаптации.","sources":[{"id":"onboarding#intro","title":"Тестовая инструкция по адаптации","url":null,"snippet":"Первый шаг — ознакомиться с командой.","is_test_data":true}],"error":null}
+                    data: {"request_id":"223e4567-e89b-42d3-a456-426614174000","reply":"Начните с тестовой инструкции по адаптации.","actions":[],"sources":[{"id":"onboarding#intro","title":"Тестовая инструкция по адаптации","url":null,"snippet":"Первый шаг — ознакомиться с командой.","is_test_data":true}],"error":null}
 
                 interrupted:
                   value: |+
@@ -436,6 +440,103 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
         '504':
           $ref: '#/components/responses/RequestTimeout'
+  /api/actions/{action_id}:
+    parameters:
+    - $ref: '#/components/parameters/ActionID'
+    get:
+      tags: [Actions]
+      operationId: getAction
+      summary: Прочитать сохранённую публичную карточку действия
+      responses:
+        '200':
+          description: Актуальная карточка из PostgreSQL
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [action]
+                additionalProperties: false
+                properties:
+                  action:
+                    $ref: '#/components/schemas/Action'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/OtherError'
+  /api/actions/{action_id}/confirm:
+    parameters:
+    - $ref: '#/components/parameters/ActionID'
+    post:
+      tags: [Actions]
+      operationId: confirmAction
+      summary: Явно подтвердить и запустить отправку заявки
+      description: |
+        POST без тела. Не отправлять даже {}. Пользователь определяется сессией,
+        дата и диалог берутся из сохранённой карточки. Сервер фиксирует первое
+        подтверждение и вызывает Python с confirmed_action_id; Python вызывает MCP execute_action.
+        Только первый confirm запускает обращение к агенту. Повтор возвращает текущее
+        состояние карточки без второго исполнения. Одновременный запрос в занятый
+        диалог может вернуть 409 conversation_busy; перечитайте карточку.
+        Истёкший неподтверждённый draft — 409; чужой или отсутствующий — 404.
+        Дата, ставшая прошлой после подготовки, — 400. Ошибка агента после фиксации
+        подтверждения не отменяет его и не разрешает автоматический повтор исполнения.
+        После потери ответа перечитайте GET /api/actions/{action_id}.
+      responses:
+        '200':
+          description: Ответ агента или сохранённое состояние повторного подтверждения
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatResponse'
+        '400':
+          $ref: '#/components/responses/InvalidArgument'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: conflict (истечение/состояние) или conversation_busy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/RequestTimeout'
+        default:
+          $ref: '#/components/responses/OtherError'
+  /api/conversations/{id}/actions:
+    parameters:
+    - $ref: '#/components/parameters/ConversationID'
+    get:
+      tags: [Actions]
+      operationId: listActions
+      summary: Восстановить карточки и результаты диалога
+      description: До 100 последних действий, новые первыми. Чужой и отсутствующий диалог — 404.
+      responses:
+        '200':
+          description: Карточки из PostgreSQL; пустая коллекция — []
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [actions]
+                additionalProperties: false
+                properties:
+                  actions:
+                    type: array
+                    maxItems: 100
+                    items:
+                      $ref: '#/components/schemas/Action'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/OtherError'
 components:
   securitySchemes:
     SessionBearer:
@@ -447,6 +548,13 @@ components:
         Не JWT, не служебный токен Python и не run_token.
         Не передавать токен в URL, логи, сообщения или историю диалога.
   parameters:
+    ActionID:
+      name: action_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     ConversationID:
       name: id
       in: path
@@ -478,6 +586,43 @@ components:
           example:
             message: Где найти инструкцию для стажёра?
   schemas:
+    Action:
+      type: object
+      additionalProperties: false
+      required: [id, tool, kind, args, status, result]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tool:
+          type: string
+          enum: [execute_action]
+        kind:
+          type: string
+          enum: [create_leave]
+        args:
+          type: object
+          additionalProperties: false
+          required: [date]
+          properties:
+            date:
+              type: string
+              format: date
+        status:
+          type: string
+          enum: [needs_confirmation, running, done, denied, failed, unknown]
+        result:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: |
+            При done содержит leave_request_id, date, status=submitted, is_test_data=true.
+            Это отправка заявки, не одобрение отгула. При failed/denied/unknown содержит
+            безопасный code и is_test_data. unknown и running не разрешают повтор исполнения.
+      description: |
+        Публичная карточка. args никогда не принимаются обратно при подтверждении.
+        needs_confirmation после первого confirm может оставаться до MCP execute;
+        повтор confirm не продлевает срок и не запускает новую обработку.
     HealthResponse:
       type: object
       additionalProperties: false
@@ -611,7 +756,7 @@ components:
     ChatResponse:
       type: object
       additionalProperties: false
-      required: [request_id, reply, sources, error]
+      required: [request_id, reply, actions, sources, error]
       properties:
         request_id:
           type: string
@@ -625,7 +770,11 @@ components:
             $ref: '#/components/schemas/Source'
         error:
           $ref: '#/components/schemas/AgentError'
-      description: JSON-ответ и data события final. Полей actions и version в публичном ответе нет.
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Action'
+      description: JSON-ответ и data события final. Карточки сверены с PostgreSQL. Поля version нет.
     Source:
       type: object
       additionalProperties: false

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ashka0x/ai-buddy/backend/internal/apperr"
 	"github.com/ashka0x/ai-buddy/backend/internal/ctxlog"
+	"github.com/ashka0x/ai-buddy/backend/internal/features/actions"
 	"github.com/ashka0x/ai-buddy/backend/internal/features/auth"
 	"github.com/ashka0x/ai-buddy/backend/internal/httpresp"
 	"github.com/ashka0x/ai-buddy/backend/internal/middleware"
@@ -33,7 +34,7 @@ type currentUser struct {
 
 // NewHandler проверяет run_token для каждого HTTP-запроса и повторно при вызове
 // инструмента, чтобы учесть отзыв или истечение токена после входной проверки.
-func NewHandler(tokens RunTokens, users Users) http.Handler {
+func NewHandler(tokens RunTokens, users Users, actionServices ...*actions.Service) http.Handler {
 	transport := mcp.NewStreamableHTTPHandler(
 		func(r *http.Request) *mcp.Server {
 			// Отдельный сервер на HTTP-запрос.
@@ -115,6 +116,9 @@ func NewHandler(tokens RunTokens, users Users) http.Handler {
 				},
 			)
 
+			if len(actionServices) > 0 && actionServices[0] != nil {
+				registerActions(server, tokens, users, actionServices[0], token)
+			}
 			return server
 		},
 		&mcp.StreamableHTTPOptions{
