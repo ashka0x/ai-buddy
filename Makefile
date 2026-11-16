@@ -67,7 +67,7 @@ backend-logs: ## Смотреть логи Go backend
 
 
 .PHONY: build test fmt fmt-check vet check race coverage coverage-html coverage-postgres coverage-check \
-        test-postgres test-mcp-python test-http
+        test-postgres test-mcp-python test-mcp-storage test-http
 
 build: ## Собрать Go-бинарник локально
 test: ## Запустить Go-тесты без внешних сервисов
@@ -82,13 +82,16 @@ coverage-postgres: ## Посчитать покрытие вместе с тес
 coverage-check: ## Проверить, что покрытие из coverage.out строго выше 80 процентов
 test-postgres: ## Проверить репозитории на настоящем PostgreSQL
 test-mcp-python: ## Проверить совместимость Python MCP SDK с Go
+test-mcp-storage: ## Проверить Python MCP с настоящими PostgreSQL и Redis
 test-http: ## Проверить запущенную связку с двумя тестовыми пользователями
 
 build test fmt fmt-check vet check race coverage coverage-html coverage-postgres coverage-check \
-test-postgres test-mcp-python test-http:
+test-postgres test-mcp-python test-mcp-storage test-http:
 	@$(MAKE) -C backend $@
 
 test-postgres: export POSTGRES_HOST := localhost
+test-mcp-storage: export POSTGRES_HOST := localhost
+test-mcp-storage: export REDIS_HOST := localhost
 coverage-postgres: export POSTGRES_HOST := localhost
 
 ## ---- help --------------------------------------------------------------

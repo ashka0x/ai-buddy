@@ -139,6 +139,19 @@ make test-mcp-python MCP_PYTHON=/absolute/path/to/python
 Указанный Python должен иметь `mcp==2.3.0`. Проверка поднимает настоящий HTTP MCP,
 но подменяет хранилища; это не end-to-end тест приложения.
 
+Отдельная проверка с настоящими PostgreSQL и Redis:
+
+```bash
+make env-port-forward
+make migrate-up
+make test-mcp-storage MCP_PYTHON="$(pwd)/agent/.venv/bin/python"
+```
+
+Используется исправленный `McpToolGateway` из самого Python-агента. Проверяются
+вход через HTTP, сохранение сессии в Redis, выдача run_token, два параллельных
+пользователя и отзыв токена через уже открытое MCP-соединение. Учётки создаются
+самим тестом и удаляются после него. Модель и Python-маршрут `/chat` не запускаются.
+
 Только после запуска исправленного Python и создания тестовых учёток:
 
 ```bash

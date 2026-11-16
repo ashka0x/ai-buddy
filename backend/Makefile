@@ -44,7 +44,7 @@ coverage-postgres:
 coverage-check:
 	python3 scripts/check_coverage.py coverage.out
 
-.PHONY: test-postgres test-mcp-python test-http
+.PHONY: test-postgres test-mcp-python test-mcp-storage test-http
 
 test-postgres:
 	TEST_POSTGRES_INTEGRATION=1 go test \
@@ -65,3 +65,10 @@ test-http:
 	TEST_TECHNICAL_MINIMUM=1 go test \
 		-tags=integration ./integration \
 		-run '^TestTechnicalMinimumHTTP$$' -count=1 -v
+
+test-mcp-storage:
+	@test -n "$(MCP_PYTHON)" || \
+		{ echo "Укажи MCP_PYTHON: полный путь к Python окружения agent"; exit 1; }
+	TEST_MCP_STORAGE_INTEGRATION=1 MCP_PYTHON="$(MCP_PYTHON)" go test \
+		-tags=integration ./internal/mcpserver \
+		-run '^TestPythonMCPStorageIntegration$$' -count=1 -v
