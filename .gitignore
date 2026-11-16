@@ -3,3 +3,7 @@
 /backend/bin/
 /backend/coverage.out
 /backend/coverage.html
+ai-buddy/.ruff_cache
+/backend/coverage-unit.out
+/backend/coverage-unit.html
+/backend/scripts/__pycache__/
