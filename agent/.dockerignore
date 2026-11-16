@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+htmlcov/
+coverage.xml
+.coverage
+.env
+# тесты не нужны в образах, кроме мока MCP (Dockerfile.mock)
+tests/*
+!tests/__init__.py
+!tests/mock_mcp
