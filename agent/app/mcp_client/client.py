@@ -4,7 +4,7 @@ from contextlib import AsyncExitStack
 from typing import Any
 
 import httpx2
-from mcp import ClientSession
+from mcp import Client, ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from app.llm.base import ToolSpec
@@ -28,7 +28,8 @@ class McpToolGateway:
         task = asyncio.current_task()
         before = task.cancelling() if task else 0
         try:
-            await asyncio.wait_for(self._connect(), self._timeout)
+            async with asyncio.timeout(self._timeout):
+                await self._connect()
         except (Exception, asyncio.CancelledError) as exc:
             # Отказ в соединении внутри anyio-группы задач приходит как CancelledError.
             # Закрытие стека выходит из cancel scope и снимает его отмену; если после этого
@@ -46,11 +47,16 @@ class McpToolGateway:
         http = await self._stack.enter_async_context(
             httpx2.AsyncClient(headers={"Authorization": f"Bearer {self._run_token}"})
         )
-        read, write, *_ = await self._stack.enter_async_context(
-            streamable_http_client(self._url, http_client=http)
+        # Client выполняет server/discover (ревизия MCP 2026-07-28); ClientSession.initialize()
+        # использует legacy handshake, и Go-сервер его отвергает.
+        client = await self._stack.enter_async_context(
+            Client(
+                streamable_http_client(self._url, http_client=http),
+                read_timeout_seconds=self._timeout,
+                cache=None,
+            )
         )
-        self._session = await self._stack.enter_async_context(ClientSession(read, write))
-        await self._session.initialize()
+        self._session = client.session
 
     async def __aexit__(self, *exc_info: object) -> None:
         await self._stack.aclose()

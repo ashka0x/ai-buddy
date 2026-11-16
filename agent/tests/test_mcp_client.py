@@ -146,3 +146,64 @@ def test_mock_accepts_configured_host_and_rejects_others():
         finally:
             stop()
         assert (r.status_code == 421) is rejected
+
+
+@pytest.fixture
+async def hanging_server():
+    """TCP-сервер, который принимает соединение и молчит: подключение зависает."""
+    import asyncio
+
+    conns = []
+
+    async def handle(reader, writer):
+        conns.append(writer)
+        await asyncio.sleep(3600)
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    yield f"http://127.0.0.1:{port}/mcp"
+    for w in conns:
+        w.close()
+    server.close()
+
+
+async def test_connect_timeout_is_connection_error(hanging_server):
+    import asyncio
+
+    task = asyncio.current_task()
+    with pytest.raises(McpConnectionError):
+        async with McpToolGateway(hanging_server, TOKEN_A, timeout_s=0.5):
+            pass
+    assert task.cancelling() == 0
+
+
+async def test_external_cancel_during_connect_propagates(hanging_server):
+    import asyncio
+
+    async def run():
+        async with McpToolGateway(hanging_server, TOKEN_A, timeout_s=30):
+            pass
+
+    t = asyncio.create_task(run())
+    await asyncio.sleep(0.3)
+    t.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t
+
+
+async def test_external_cancel_inside_context_closes_client(mcp_url):
+    import asyncio
+
+    entered = asyncio.Event()
+
+    async def run():
+        async with McpToolGateway(mcp_url, TOKEN_A) as gw:
+            await gw.list_tools()
+            entered.set()
+            await asyncio.sleep(3600)
+
+    t = asyncio.create_task(run())
+    await asyncio.wait_for(entered.wait(), 5)
+    t.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t
