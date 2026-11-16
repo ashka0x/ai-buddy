@@ -59,7 +59,9 @@ def make_client(mcp_url):
     return _make
 
 
-def chat_body(token: str = TOKEN_A, message: str = "Оформи отгул", request_id: str = "r-1") -> dict:
+def chat_body(
+    token: str = TOKEN_A, message: str = "Оформи отгул 2026-12-01", request_id: str = "r-1"
+) -> dict:
     return {
         "request_id": request_id,
         "conversation_id": "c-1",

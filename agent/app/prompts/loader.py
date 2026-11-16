@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 
@@ -15,10 +15,10 @@ def system_prompt() -> str:
 def build_system_message(
     user: User, confirmed_action_id: str | None, today: date | None = None
 ) -> str:
-    today = today or datetime.now(UTC).date()
+    today = today or datetime.now(timezone(timedelta(hours=3))).date()
     parts = [
         system_prompt().strip(),
-        f"Сегодня: {today.isoformat()}. Даты без года бери ближайшие будущие.",
+        f"Сегодня: {today.isoformat()}. Часовой пояс UTC+03:00. Даты без года бери ближайшие будущие.",
         f"Пользователь: роль — {user.role}.",
     ]
     if user.team_id:
