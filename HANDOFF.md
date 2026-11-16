@@ -26,7 +26,7 @@
 
 ## Что НЕ проверено
 - **Docker на реальной сети.** Compose проверен 14.11 в песочнице с TLS-прокси (образы собирались с подмонтированным CA, сами Dockerfile без него). На обычной машине сборка не запускалась; `uv` ставится из PyPI (`pip install uv==…`), а не из ghcr.io.
-- **Интеграция с реальным Go-бэкендом** (MCP Streamable HTTP, токены, SSE, отмена). Есть только мок `agent/tests/mock_mcp/server.py`. Совместимость `mcp==2.3.0` (Python) с Go SDK v1.8.0 не проверялась.
+- **Интеграция с реальным Go-бэкендом** (MCP Streamable HTTP, токены, SSE, отмена). Агент проверен только на моке `agent/tests/mock_mcp/server.py`. Бэкендер 15.11 проверил Python `mcp==2.3.0` → Go handler (SDK v1.8.0) по HTTP с подменёнными хранилищами (раздел 8 решений); найденная несовместимость legacy-handshake исправлена в `McpToolGateway` (подключение через `mcp.Client`, `asyncio.timeout`; тесты отмены и таймаута есть). `McpToolGateway` 16.11 прогнан против Go-хендлера (in-memory хранилища): list_tools, get_current_user, отказ по неверному токену, внешняя отмена. Полный прогон «агент → Go с PostgreSQL/Redis» не выполнялся.
 
 ## Что делать дальше (по важности для кейса)
 1. **Дополнить корневой `docker-compose.yml`** сервисами backend (Go), frontend, PostgreSQL, Redis; сейчас в нём agent и мок. Без запуска одной командой по README кейс даёт 0 баллов. Когда появится Go-backend, мок убрать, `BACKEND_MCP_URL` указать на него.
@@ -38,7 +38,7 @@
 Контракт: `specs/agent-api.yaml` (HTTP Go → Agent) и `specs/backend-agent-decisions.md` (MCP, действия, лимиты). Образец MCP-сервера в нужном формате ответов — `agent/tests/mock_mcp/server.py`. Агент уже работает по контракту 1.0.1.
 1. Код в `backend/`, ветка на задачу, PR в `main`.
 2. В корневом `docker-compose.yml` есть закомментированный сервис `backend` и инструкция: подставить `BACKEND_MCP_URL` агента, убрать мок.
-3. Первая проверка связи (раздел 8 решений): `get_current_user`, 401 без токена, два параллельных пользователя, SSE `status → final`. Совместимость Python `mcp==2.3.0` с Go SDK v1.8.0 не проверялась.
+3. Первая проверка связи (раздел 8 решений): `get_current_user`, 401 без токена, два параллельных пользователя, SSE `status → final`. Совместимость пары по HTTP проверена бэкендером на подменённых хранилищах; повторить `TestPythonMCPInterop` с `MCP_PYTHON=agent/.venv/bin/python` на новом шлюзе.
 4. Согласовать реальный `kind` и схему `args` для отгула; в моке и демо-LLM временно `create_leave`.
 
 ## Как развернуть на новом компьютере
