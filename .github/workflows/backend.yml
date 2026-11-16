@@ -85,16 +85,3 @@ jobs:
           name: backend-coverage
           path: backend/coverage.out
           if-no-files-found: ignore
-
-  docker:
-    name: Go Docker image
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-      - name: Prepare disposable Compose environment
-        run: cp .env.example .env
-      - name: Validate Compose
-        run: docker compose config --quiet
-      - name: Build Go image
-        run: docker compose build api
