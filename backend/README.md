@@ -53,6 +53,9 @@ make service-up
 make seed-demo
 ```
 
+Без Make, в том числе из Windows PowerShell: `docker compose run --rm demo-seed`
+после `docker compose run --rm postgres-migrate up`.
+
 `service-up` собирает `frontend`, `api` и `agent`, применяет миграции и ждёт готовности сервисов.
 HTTP API: `http://localhost:8080`, Python health: `http://localhost:8000/health`.
 Приложение с React frontend доступно на http://localhost:3000 — см. общий README.

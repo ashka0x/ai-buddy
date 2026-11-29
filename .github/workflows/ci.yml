@@ -53,6 +53,8 @@ jobs:
       - name: Tests with coverage
         # Тесты используют тестовую модель и локальный MCP-сервер без внешних API; при покрытии ниже порога шаг падает.
         run: uv run pytest -q   # отчёты term/html/xml включены в addopts (pyproject.toml)
+      - name: Compare retrieval with word-overlap baseline
+        run: uv run python scripts/evaluate_search.py
       - name: Coverage summary
         if: always()
         run: |
@@ -90,3 +92,21 @@ jobs:
 
       - name: Build images
         run: docker compose build
+
+      - name: Start fresh demo stack and apply migrations
+        run: |
+          docker compose run --rm postgres-migrate up
+          docker compose up -d --wait --wait-timeout 180 api agent frontend
+          docker compose run --rm demo-seed
+          docker compose run --rm demo-seed
+
+      - name: Check frontend proxy and full leave scenario
+        run: python3 scripts/smoke.py
+
+      - name: Collect service logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=100 api agent frontend
+
+      - name: Stop test stack
+        if: always()
+        run: docker compose down --volumes --remove-orphans

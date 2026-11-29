@@ -26,7 +26,8 @@ curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \n  -H "
 ```
 Ожидаемо: `actions[0].status = "needs_confirmation"`.
 
-С `LLM_PROVIDER=fake` отвечает `FakeLLM` по демо-сценарию (без сети).
+С `LLM_PROVIDER=fake` работает `DemoLLM`: отгул и идентификация обрабатываются
+по правилам, остальные вопросы передаются в поиск по базе знаний. Внешних запросов нет.
 
 ## LLM-провайдер
 Выбран **OpenRouter** (OpenAI-совместимый Chat Completions API), `LLM_PROVIDER=openai_compat`. Yandex AI Studio отпал: в регионе KZ у Yandex Cloud нет генерации текста (код с `LLM_FOLDER_ID` оставлен для других регионов).
@@ -76,6 +77,7 @@ make service-up seed-demo
 Команда запускает настоящий Go backend, Python-агента, PostgreSQL и Redis,
 применяет миграции и добавляет демо-аккаунты. Python вызывает Go MCP по
 `http://api:8080/mcp`; отдельный `mock-backend` в общем Compose не используется.
-По умолчанию `LLM_PROVIDER=fake`; frontend подключает команда отдельно.
+По умолчанию `LLM_PROVIDER=fake`; React frontend запускается вместе с сервисами
+и доступен на http://localhost:3000.
 Внешние адреса, основной сценарий и остановка описаны в [общем README](../README.md).
 Мок MCP из раздела «Запуск» нужен только для отдельной разработки Python.

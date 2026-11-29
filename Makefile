@@ -14,9 +14,7 @@ run: ## Запустить Go локально; нужны хранилища и
 	@$(MAKE) -C backend run
 
 seed-demo: migrate-up ## Добавить две тестовые учётки для локального демо
-	docker compose exec -T postgres sh -c \
-		'psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' \
-		< backend/testdata/demo_users.sql
+	docker compose run --rm demo-seed
 
 migrate-create: ## Создать пару файлов миграции
 	@[ -n "$(name)" ] || \

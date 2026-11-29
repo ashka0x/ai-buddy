@@ -46,9 +46,14 @@
 | AG-RAG-13 | `test_bm25_prefers_rarer_term_and_denser_match`, `test_title_match_outweighs_body_match`, `test_forbidden_chunks_do_not_change_ranking_or_stopwords`, `test_search_with_nothing_allowed_is_empty_and_stats_are_cached` |
 | AG-RAG-12 | `test_corpus_wide_token_does_not_match_alone`, `test_small_corpus_keeps_all_tokens`, `test_questions.py::out-of-scope-salary` |
 
-## Пробелы
-- Поиск — пересечение слов по префиксам (первые 5 символов). Качество на реальных вопросах не измерено; векторный поиск не делался.
-- Реальный чек-лист стажёра пока не загружен: данные — три синтетических документа.
-- AG-RAG-5 для логов обеспечивается тем, что текст фрагментов не логируется; отдельного теста нет.
-- AG-RAG-8 (не придумывать регламенты) обеспечивается только промптом; проверка на реальной LLM не проводилась.
-- Рекомендация: добавить `agent/tests/fixtures/questions.yaml` (10–15 вопросов с ожидаемыми источниками и ролями) как регрессионный набор.
+## Проверка поиска
+
+В корпус загружены чек-лист стажёра из материалов кейса и синтетические памятки.
+Регрессионный набор `agent/tests/fixtures/questions.yaml` содержит 17 вопросов:
+ожидаемый источник в топ-3, пустую выдачу и исключение закрытых документов.
+
+Сравнение с подсчётом совпавших слов запускается командой
+`uv run python scripts/evaluate_search.py` из `agent/`.
+Результаты и методика — в [проверках](../../docs/verification.md).
+
+Формулировки ответа внешней LLM задаются промптом; этот набор оценивает поиск источников.
