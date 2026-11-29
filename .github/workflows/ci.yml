@@ -82,6 +82,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Test smoke checker
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
       - name: Prepare test environment
         run: |
           cp .env.example .env

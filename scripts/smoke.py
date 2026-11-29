@@ -22,7 +22,7 @@ class Client:
         self.url = url.rstrip("/")
         self.sessions = []
 
-    def call(self, path, token="", method="GET", body=None, status=200):
+    def call(self, path, token="", method="GET", body=None, status=200, content_types=None):
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         data = None
         if body is not None:
@@ -38,6 +38,13 @@ class Client:
             actual = response.code
             content_type = response.headers.get("Content-Type", "")
         require(actual == status, f"{method} {path}: HTTP {actual}, expected {status}")
+        if content_types is not None:
+            media_type = content_type.partition(";")[0].strip().lower()
+            require(
+                media_type in content_types,
+                f"{method} {path}: unexpected Content-Type {content_type!r}; "
+                f"expected one of {content_types}",
+            )
         if not raw:
             return None
         return json.loads(raw) if "application/json" in content_type else raw.decode()
@@ -61,14 +68,19 @@ class Client:
 
 
 def check_frontend(client):
-    html = client.call("/")
+    html = client.call("/", content_types=("text/html",))
     require('id="root"' in html, "Frontend HTML is missing the React root")
     assets = re.findall(r'(?:src|href)="(/assets/[^\"]+)"', html)
     require(
         any(path.endswith(".js") for path in assets), "Production JavaScript is missing"
     )
     for path in assets:
-        client.call(path)
+        if path.endswith(".js"):
+            client.call(path, content_types=("application/javascript", "text/javascript"))
+        elif path.endswith(".css"):
+            client.call(path, content_types=("text/css",))
+        else:
+            client.call(path)
     print("PASS: production frontend and static assets")
 
 
